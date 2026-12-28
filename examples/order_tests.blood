@@ -1,0 +1,14 @@
+namespace order
+test "nobody pays for nothing, and nobody sits for free" {
+    let moves = no.prove<Order, Event, Job>()
+    std.test.expect(moves, "Free Unasked\n  Held Unasked on Hold\n  stays on Leave, Refused, Late, Paid\nHeld Unasked\n  Free Unasked on Leave\n  Free Unasked on Late\n  Held Asked on Pay\n  stays on Hold, Refused, Paid\nHeld Asked\n  Held Unasked on Refused\n  Held Asked on Pay\n  Sold Taken on Paid\n  stays on Hold, Late\nSold Taken\n  Free Unasked on Leave\n  stays on Refused, Late, Paid\n")
+}
+test "it is kept, and goes on where it was" {
+    let order = no.hold<Order, Event, Job>()
+    order.hear(Event.Hold, 0)
+    order.hear(Event.Pay { ask: no.Id.new("one")? }, 5)
+    let again = no.open<Order>(order.save())?
+    assert again.due() == Option.Some(900_000)
+    assert again.hear(Event.Paid { receipt: no.Id.new("r1")? }, 10).len() == 0
+    assert again.state().seat is .Sold
+}

@@ -1,0 +1,25 @@
+/// A text written on two devices: the newest is kept.
+namespace draft
+@derive(Copy, std.Show, std.Draw)
+pub enum Draft { Empty, Saved { last: no.Turn } }
+@derive(Copy, std.Show, std.Draw)
+pub enum Event { Wrote { turn: no.Turn }, Clear }
+@derive(Copy, std.Show)
+pub enum Job { Keep }
+impl no.Machine<Event, Job> for Draft {
+    fn start() -> Self { .Empty }
+    fn on(s: Self, e: Event, _now: no.Now, mut jobs: Vec<Job>) -> Self {
+        match (s, e) {
+            (.Empty, .Wrote { turn }) => { jobs.push(.Keep); .Saved { last: turn } },
+            (.Saved { last }, .Wrote { turn }) if turn.newer(last) => { jobs.push(.Keep); .Saved { last: turn } },
+            (.Saved { .. }, .Clear) => .Empty,
+            _ => s,
+        }
+    }
+    fn never(from: Self, _e: Event, to: Self, _jobs: Vec<Job>) -> Option<str> {
+        match (from, to) {
+            (.Saved { last: a }, .Saved { last: b }) if a.newer(b) => .Some("an older text over a newer one: what they wrote last is gone"),
+            _ => .None,
+        }
+    }
+}
