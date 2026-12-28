@@ -1,0 +1,191 @@
+/// The code that saves, run in every order that two programs can take turns, with either of them dying anywhere.
+namespace no
+
+/// Two things to do, each with a job whose answer comes back.
+@derive(Copy, Eq, std.Show, std.Draw, std.Json)
+priv enum Side { No, Asked, Yes }
+@derive(Copy, std.Show, std.Draw, std.Json)
+priv struct Pair { a: Side, b: Side }
+@derive(Copy, std.Show, std.Draw, std.Json)
+@std.Json(tag: "_tag")
+priv enum Told { A, B, DidA, DidB }
+@derive(Copy, Eq, std.Hash, std.Show, std.Json)
+@std.Json(tag: "_tag")
+priv enum Todo { DoA, DoB }
+@derive(Copy, std.Show, std.Draw)
+priv enum Rule { AsksOnce }
+impl Machine<Told, Todo, Rule> for Pair {
+    fn start() -> Self { Pair { a: .No, b: .No } }
+    fn on(s: Self, e: Told, _now: Now, mut jobs: Vec<Todo>) -> Self {
+        match e {
+            .A if s.a is .No => { jobs.push(.DoA); Pair { a: .Asked, ..s } },
+            .B if s.b is .No => { jobs.push(.DoB); Pair { b: .Asked, ..s } },
+            .DidA if s.a is .Asked => Pair { a: .Yes, ..s },
+            .DidB if s.b is .Asked => Pair { b: .Yes, ..s },
+            _ => s,
+        }
+    }
+    fn ignores(s: Self) -> Vec<Told> {
+        let all: Vec<Told> = []
+        if s.a is .No { all.push(.DidA) } else { all.push(.A) }
+        if s.a is .Yes { all.push(.DidA) }
+        if s.b is .No { all.push(.DidB) } else { all.push(.B) }
+        if s.b is .Yes { all.push(.DidB) }
+        all
+    }
+    fn breaks(_law: Rule, from: Self, _e: Told, _to: Self, jobs: Vec<Todo>) -> bool { !(from.a is .No) && jobs.contains(.DoA) }
+    fn ends(s: Self) -> bool { s.a is .Yes && s.b is .Yes }
+    fn saved() -> Option<Saved> {
+        let all: Vec<str> = []
+        for a in ["No", "Asked", "Yes"] { for b in ["No", "Asked", "Yes"] { all.push("{\"a\":\"${a}\",\"b\":\"${b}\"}") } }
+        .Some(Saved { table: "pairs", states: all, jobs: ["{\"_tag\":\"DoA\"}", "{\"_tag\":\"DoB\"}"] })
+    }
+}
+
+/// What the store or the world said to a program, so that it can be brought back to where it was.
+@derive(Eq, std.Hash, std.Show)
+priv enum Said { Read { row: Option<Row> }, Save { did: bool }, Late { ids: Vec<str> }, Take { owed: Option<Owed> }, Done, Did }
+priv struct Turns { world: World, did: Vec<Todo>, said: Vec<Said>, at: u64, fresh: bool }
+/// Says again what it said, then does one thing more, and then stops the program there.
+priv fn next(turns: std.sync.Shared<std.sync.Mutex<Turns>>, act: |mut World, mut Vec<Todo>| -> Said) -> Said fails { Down } {
+    let one: Option<Said> = turns.with_mutex { t =>
+        if t.at == t.said.len() && !t.fresh {
+            t.fresh = true
+            let new = act(mut t.world, mut t.did)
+            t.said.push(new)
+        }
+        t.at += 1
+        if t.at <= t.said.len() { .Some(t.said[t.at - 1].clone()) } else { .None }
+    }
+    let .Some(said) = one else { fail Down { why: "stopped" } }
+    said
+}
+priv service Stage { fn act(job: Todo) fails { Down }; }
+priv layer OneMore(turns: view std.sync.Shared<std.sync.Mutex<Turns>>): Rows, Stage {
+    fn read(table: str, id: str) -> Option<Row> fails { Down } {
+        let said: Said = next(turns, { w, _d => .Read { row: World.read(w, table, id) } })?
+        let .Read { row } = said else { fail Down { why: "other" } }
+        row
+    }
+    fn save(table: str, id: str, was: Option<i64>, text: str, due: Option<i64>, jobs: Vec<str>) -> bool fails { Down } {
+        let said: Said = next(turns, { w, _d => .Save { did: w.save(table, id, was, text, due, jobs) } })?
+        let .Save { did } = said else { fail Down { why: "other" } }
+        did
+    }
+    fn late(table: str, now: i64) -> Vec<str> fails { Down } {
+        let said: Said = next(turns, { w, _d => .Late { ids: w.late(table, now) } })?
+        let .Late { ids } = said else { fail Down { why: "other" } }
+        ids
+    }
+    fn take(table: str, now: i64, again: i64) -> Option<Owed> fails { Down } {
+        let said: Said = next(turns, { w, _d => .Take { owed: World.take(mut w, table, now, again) } })?
+        let .Take { owed } = said else { fail Down { why: "other" } }
+        owed
+    }
+    fn done(table: str, n: i64) fails { Down } { let _ = next(turns, { w, _d => { w.done(table, n); .Done } })? }
+    fn act(job: Todo) fails { Down } { let _ = next(turns, { _w, d => { d.push(job); .Did } })? }
+}
+/// The time it is, for as long as one step takes.
+priv layer At(ms: i64): std.sys.Clock {
+    fn now() -> u64 { 0 }
+    fn wall() -> std.time.Timestamp { std.time.Timestamp { ns: ms * 1_000_000 } }
+    fn zone_offset(_t: std.time.Timestamp) -> i64 { 0 }
+    fn sleep(_d: std.time.Duration) {}
+}
+
+@derive(Copy, Eq, std.Hash, std.Show)
+priv enum Program { TellsA, TellsB, Ticks }
+/// What the program does. True when it came to its end, false when it was stopped on the way.
+priv fn run(pair: Proved<Pair, Told, Todo, Rule>, program: Program) -> bool needs { Rows, Stage, std.sys.Clock } {
+    try {
+        match program {
+            .TellsA => { let _ = pair.send("x", .A)? },
+            .TellsB => { let _ = pair.send("x", .B)? },
+            .Ticks => pair.tick() { _id, job =>
+                try { Stage.act(job)?; .Came { e: match job { .DoA => .DidA, .DoB => .DidB } } } catch { Down { why } => .Undone { why } }
+            }?,
+        }
+        true
+    } catch { Down { why } => why != "stopped", Undone { .. } => false, Missing { .. } => false, Unknown { .. } => false }
+}
+
+@derive(Eq, std.Hash, std.Show)
+priv struct Running { program: Program, said: Vec<Said>, ended: bool, died: bool }
+@derive(Eq, std.Hash, std.Show)
+priv struct Both { world: World, did: Vec<Todo>, now: i64, all: Vec<Running>, wrong: str }
+@derive(Copy, Eq, std.Show)
+priv enum Next { Step { at: u64 }, Dies { at: u64 }, Minute }
+priv struct Crowd { pair: Proved<Pair, Told, Todo, Rule>, programs: Vec<Program> }
+
+priv fn Both.step(b: Both, pair: Proved<Pair, Told, Todo, Rule>, at: u64) -> Both {
+    let turns = std.sync.Shared.new_mutex<Turns>(Turns { world: b.world.clone(), did: b.did.clone(), said: b.all[at].said.clone(), at: 0, fresh: false })
+    defer std.sync.Shared.release_mutex(move turns)
+    let ended = provide { OneMore(turns), At(b.now) } { run(pair, b.all[at].program) }
+    let out = b.clone()
+    turns.with_mutex { t =>
+        out.world = t.world.clone()
+        out.did = t.did.clone()
+        out.all[at].said = t.said.clone()
+    }
+    out.all[at].ended = ended
+    out
+}
+
+impl verify.Model<Both, Next> for Crowd {
+    fn init(m: Self, mut out: Vec<Both>) {
+        let world = World { rows: [], jobs: [], next: 0 }
+        let _ = World.save(mut world, m.pair.place(), "x", .None, "{\"a\":\"No\",\"b\":\"No\"}", .None, [])
+        out.push(Both { world, did: [], now: 0, all: [Running { program: p, said: [], ended: false, died: false } for p in m.programs], wrong: "" })
+    }
+    fn actions(m: Self, _b: Both, mut out: Vec<Next>) {
+        out.push(.Minute)
+        for at in 0..m.programs.len() { out.push(.Step { at }); out.push(.Dies { at }) }
+    }
+    fn step(m: Self, b: Both, a: Next) -> Option<Both> {
+        match a {
+            .Minute => { if b.now > 0 { return .None }; let c = b.clone(); c.now = 60_000; .Some(c) },
+            .Dies { at } => { if b.all[at].ended || b.all[at].died { return .None }; let c = b.clone(); c.all[at].died = true; .Some(c) },
+            .Step { at } => { if b.all[at].ended || b.all[at].died { return .None }; .Some(b.step(m.pair, at)) },
+        }
+    }
+    fn check(m: Self, b: Both, mut broken: Vec<verify.FailureId>) {
+        for one in b.all { if !one.ended && !one.died { return } }
+        let why = afterwards(b, m.pair)
+        if why != "" { broken.push(verify.FailureId.invariant(why, .Custom(why.clone()))) }
+    }
+}
+
+/// Everybody has gone. One more comes by, twice, a minute apart, with nobody in its way: is all as it was promised?
+priv fn afterwards(b: Both, pair: Proved<Pair, Told, Todo, Rule>) -> str {
+    let c = b.clone()
+    for _ in 0..2 {
+        c.now += 60_000
+        c.all.push(Running { program: .Ticks, said: [], ended: false, died: false })
+        let last = c.all.len() - 1
+        while !c.all[last].ended { c = c.step(pair, last) }
+    }
+    let .Some(row) = World.read(c.world, pair.place(), "x") else { return "the row is gone" }
+    let at = try { pair.open(row.text)?.at } catch { Unknown { .. } => return "the row can not be opened" }
+    if c.world.jobs.len() > 0 { return "a job is never done" }
+    for one in b.all {
+        if one.program is .TellsA && one.ended && at.a is .No { return "it said that it was saved, and it was not" }
+        if one.program is .TellsB && one.ended && at.b is .No { return "it said that it was saved, and it was not" }
+    }
+    if at.a is .Asked || at.b is .Asked { return "a job is lost" }
+    if c.did.contains(.DoA) != (at.a is .Yes) || c.did.contains(.DoB) != (at.b is .Yes) { return "a job was done for what never happened" }
+    ""
+}
+
+priv fn crowd(programs: Vec<Program>) needs { std.test.Asserts } {
+    let pair = check<Pair, Told, Todo, Rule>()
+    let found = verify.spec<Crowd, Both, Next>(Crowd { pair, programs: programs.clone() }).try_explore(.{ name: "crowd", max_states: .Some(2_000_000) })
+    match found.verdict {
+        .Proved { .. } => { assert found.space.states_len() > 20 },
+        .Violated { id, witness: .Trace { steps, .. }, .. } => std.test.fail_msg("${id.op}: ${steps}"),
+        _ => std.test.fail_msg("not all of it was tried"),
+    }
+}
+test "two tell it something, and either dies anywhere" { crowd([.TellsA, .TellsB]) }
+test "two tell it the same" { crowd([.TellsA, .TellsA]) }
+test "one tells it something while another does the jobs" { crowd([.TellsA, .Ticks]) }
+test "two do the jobs" { crowd([.TellsA, .Ticks, .Ticks]) }

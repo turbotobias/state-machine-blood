@@ -1,41 +1,64 @@
-/// No unintended state: a machine is an enum and one function, and one test tries all of it.
+/// No unintended state: a machine is an enum and a few functions, and only one that is proved can run.
 namespace no
 
-/// `E` is what can happen, `J` what is to be done about it.
-pub trait Machine<E, J> {
+/// `E` is what can happen, `J` what is to be done about it, `L` the laws. None of it can read a clock, a file or an
+/// id: these functions say no `needs`, so Blood refuses it.
+pub trait Machine<E, J, L> {
     fn start() -> Self;
     /// What it is after `e`. What is to be done goes into `jobs`, in order.
     fn on(s: Self, e: E, now: Now, mut jobs: Vec<J>) -> Self from {};
-    /// Why this move must never happen, when it must not.
-    fn never(from: Self, e: E, to: Self, jobs: Vec<J>) -> Option<str> from {};
+    /// Every event that can change nothing here, whatever it holds. One too many or too few is refused.
+    fn ignores(s: Self) -> Vec<E> from {};
+    /// Whether this move breaks this law.
+    fn breaks(law: L, from: Self, e: E, to: Self, jobs: Vec<J>) -> bool;
     /// The times it waits for, and the event that comes at each.
     fn due(_s: Self) -> Vec<(Due, E)> from {} { [] }
     /// Whether it may stay like this for good.
     fn ends(_s: Self) -> bool { false }
+    /// For one that is saved: where, and a text of all that was ever released there.
+    fn saved() -> Option<Saved> from {} { .None }
 }
 
-/// Says which one, in up to 79 bytes. It is the same as another, or not: nothing else can be asked of it.
+/// What a machine can not do. Provided where the program starts.
+pub service Outside default Outsiders { fn here(); }
+pub layer Outsiders: Outside { fn here() {} }
+
+/// What outlives the program: the name of its tables, and a text of every kind of state and of job that was ever
+/// written there. All of them have to open, now and later: only add to these.
+pub struct Saved { pub table: str, pub states: Vec<str>, pub jobs: Vec<str> }
+/// Whether tables can be named so: a to z and _.
+pub fn is_table(name: str) -> bool {
+    for i in 0..name.len() { let b = name.byte(i); if b != 95 && (b < 97 || b > 122) { return false } }
+    name.len() > 0
+}
+
+/// Says which one, in up to 63 bytes. In a machine it is the same as another, or not.
 @derive(Copy, Eq)
-pub struct Id { priv size: u8, priv bytes: [u8; 79] }
-@derive(Copy)
+pub struct Id { priv size: u8, priv bytes: [u8; 63] }
+/// For `ignores`, where it does not matter which.
+pub const any: Id = Id { size: 0, bytes: [0u8; 63] }
+@derive(Copy, std.Show)
 pub struct TooLong {}
 pub fn Id.new(text: str) -> Id fails { TooLong } {
-    if text.len() > 79 { fail TooLong {} }
-    let bytes = [0u8; 79]
+    if text.len() > 63 { fail TooLong {} }
+    let bytes = [0u8; 63]
     for i in 0..text.len() { bytes[i] = text.byte(i) }
     Id { size: text.len().to_u8(), bytes }
 }
-pub fn Id.text(id: Id) -> str { std.text.from_utf8_slice(id.bytes[0..id.size.to_u64()]) ?? "" }
+pub fn Id.text(id: Id) -> str needs { Outside } { Outside.here(); id.words() }
+priv fn Id.words(id: Id) -> str { std.text.from_utf8_slice(id.bytes[0..id.size.to_u64()]) ?? "" }
 
-/// Says which came first. It is newer than another, or not: nothing else can be asked of it.
+/// Says which came first. In a machine it is newer than another, or not.
 @derive(Copy, Eq, std.Json)
+@std.Json(transparent)
 pub struct Turn { priv n: i64 }
 pub fn Turn.new(n: i64) -> Turn { Turn { n } }
 pub fn Turn.newer(a: Turn, b: Turn) -> bool { a.n > b.n }
-pub fn Turn.number(a: Turn) -> i64 { a.n }
+pub fn Turn.number(a: Turn) -> i64 needs { Outside } { Outside.here(); a.n }
 
 /// A time it waits for. A machine keeps it and hands it on, and can not look at it.
 @derive(Copy, std.Json)
+@std.Json(transparent)
 pub struct Due { priv ms: i64 }
 pub fn Due.at(ms: i64) -> Due { Due { ms } }
 pub fn Due.later(a: Due, b: Due) -> Due { if a.ms < b.ms { b } else { a } }
@@ -43,38 +66,49 @@ pub fn Due.later(a: Due, b: Due) -> Due { if a.ms < b.ms { b } else { a } }
 pub struct Now { priv ms: i64 }
 pub fn Now.plus(now: Now, ms: i64) -> Due { Due { ms: now.ms + ms } }
 
-/// A machine that runs. Only its events change it.
+/// A machine that was proved, and only that one runs. `prove` alone makes it.
+pub struct Proved<S, E, J, L> { priv kinds: std.Set<str>, priv moves: str, priv table: Option<str> }
+/// Every move there is. Keep it in the test, so that a change to one is seen.
+pub fn Proved.moves<S, E, J, L>(m: Proved<S, E, J, L>) -> view str { m.moves }
+
+/// One that runs. Only its events change it.
 pub struct Held<S> { priv at: S }
-pub fn hold<S: Machine<E, J>, E, J>() -> Held<S> { Held { at: Machine.start<S>() } }
 pub fn Held.state<S>(h: Held<S>) -> view S { h.at }
-/// When to call `wake`.
-pub fn Held.due<S: Machine<E, J>, E, J>(h: Held<S>) -> Option<i64> {
+
+pub fn Proved.hold<S: Machine<E, J, L>, E, J, L>(_m: Proved<S, E, J, L>) -> Held<S> { Held { at: Machine.start<S>() } }
+/// All whose time has come, in order, and then `e`. Gives the jobs to do.
+pub fn Proved.hear<S: Machine<E, J, L> + std.Show, E: std.Clone, J, L>(m: Proved<S, E, J, L>, mut h: Held<S>, e: E) -> Vec<J> needs { std.sys.Clock } {
+    let now = Now { ms: std.sys.Clock.wall().ns / 1_000_000 }
+    let jobs = m.wake_at(mut h, now)
+    m.step(mut h, e, now, mut jobs)
+    jobs
+}
+/// All whose time has come, in order. Gives the jobs to do. Call it at `due`.
+pub fn Proved.wake<S: Machine<E, J, L> + std.Show, E: std.Clone, J, L>(m: Proved<S, E, J, L>, mut h: Held<S>) -> Vec<J> needs { std.sys.Clock } {
+    m.wake_at(mut h, Now { ms: std.sys.Clock.wall().ns / 1_000_000 })
+}
+/// When to call `wake`, in ms since 1970.
+pub fn Proved.due<S: Machine<E, J, L>, E, J, L>(_m: Proved<S, E, J, L>, h: Held<S>) -> Option<i64> {
     let first: Option<i64> = .None
     for (d, _) in Machine.due<S>(h.at) { if first is .None || first is .Some(t) && d.ms < t { first = .Some(d.ms) } }
     first
 }
-/// All whose time has come by `now`, in order. Gives the jobs to do.
-pub fn Held.wake<S: Machine<E, J>, E: std.Clone, J>(mut h: Held<S>, now: i64) -> Vec<J> {
+priv fn Proved.wake_at<S: Machine<E, J, L> + std.Show, E: std.Clone, J, L>(m: Proved<S, E, J, L>, mut h: Held<S>, now: Now) -> Vec<J> {
     let jobs: Vec<J> = []
-    while Held.due<S, E, J>(h) is .Some(first) && first <= now {
-        for (d, e) in Machine.due<S>(h.at) {
-            if d.ms == first { h.at = Machine.on(h.at, e, Now { ms: now }, mut jobs); break }
-        }
+    while m.due(h) is .Some(first) && first <= now.ms {
+        for (d, e) in Machine.due<S>(h.at) { if d.ms == first { m.step(mut h, e, now, mut jobs); break } }
     }
     jobs
 }
-/// All whose time has come, and then `e`. Gives the jobs to do.
-pub fn Held.hear<S: Machine<E, J>, E: std.Clone, J>(mut h: Held<S>, e: E, now: i64) -> Vec<J> {
-    let jobs: Vec<J> = Held.wake<S, E, J>(mut h, now)
-    h.at = Machine.on(h.at, e, Now { ms: now }, mut jobs)
-    jobs
+/// The one place where a machine moves. What was not proved does not happen: it stops here, before anything is kept.
+priv fn Proved.step<S: Machine<E, J, L> + std.Show, E, J, L>(m: Proved<S, E, J, L>, mut h: Held<S>, e: E, now: Now, mut jobs: Vec<J>) {
+    let to = Machine.on(h.at, e, now, mut jobs)
+    assert m.kinds.contains(kind(std.text.show(to), true))
+    h.at = to
 }
 
-/// To keep it: save this text before doing the jobs, and only where the text it came from still stands.
-pub fn Held.save<S: std.Json>(h: Held<S>) -> str { std.json.encode(h.at) }
-pub fn open<S: std.Json>(saved: str) -> Held<S> fails { std.json.Bad } { Held { at: std.json.decode<S>(saved)? } }
 impl std.Json for Id {
-    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.Json.to_json(x.text(), mut out, mut at) }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.Json.to_json(x.words(), mut out, mut at) }
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Id>(bytes, mut at, 0)? }
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
         let from = at

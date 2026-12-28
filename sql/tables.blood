@@ -1,0 +1,79 @@
+/// Rows in SQLite: `orders_rows` and `orders_jobs`, for a machine that is saved in `orders`.
+namespace no.sql
+
+/// What makes the two tables of one machine.
+priv fn tables(name: str) -> str { """
+create table if not exists ${name}_rows (id text primary key not null, revision integer not null, row text not null, due integer);
+create index if not exists ${name}_rows_due on ${name}_rows (due) where due is not null;
+create table if not exists ${name}_jobs (n integer primary key autoincrement, id text not null, job text not null, at integer not null default 0);
+create index if not exists ${name}_jobs_at on ${name}_jobs (at, n);
+""" }
+
+@derive(sql.Row) priv struct Read { revision: i64, row: str }
+@derive(sql.Row) priv struct Take { n: i64, id: str, job: str }
+@derive(sql.Row) priv struct Late { id: str }
+
+/// Makes the tables that are not there.
+priv fn ready(names: Vec<str>) needs { sql.Db } fails { sql.Error } {
+    if sql.Db.dialect() != .Sqlite { fail sql.Error.Usage }
+    for name in names {
+        if !no.is_table(name) { fail sql.Error.Usage }
+        sql.exec_script(tables(name))?
+    }
+}
+priv fn down(why: sql.Error) -> no.Down { no.Down { why: "$why" } }
+/// A name goes into the text of a statement, so only one that was looked at does.
+priv fn known(names: Vec<str>, name: str) fails { no.Down } { if !names.contains(name) { fail no.Down { why: "no.sql.Tables was not given ${name}" } } }
+
+/// `provide { sql.sqlite.Open(path, .{}), no.sql.Tables(["orders"]) }`
+pub layer Tables(names: Vec<str>): no.Rows needs { sql.Db } fails { sql.Error } {
+    let _ready: () = ready(names)?
+    fn read(name: str, id: str) -> Option<no.Row> fails { no.Down } {
+        known(names, name)?
+        let found = try { sql.query_opt<Read>("select revision, row from ${name}_rows where id = ?1", [sql.text(id)])? } catch { why => fail down(why) }
+        match found { .Some(r) => .Some(no.Row { revision: r.revision, text: r.row.clone() }), .None => .None }
+    }
+    fn save(name: str, id: str, was: Option<i64>, text: str, due: Option<i64>, jobs: Vec<str>) -> bool fails { no.Down } {
+        known(names, name)?
+        try { write(name, id, was, text, due, jobs)? } catch { why => fail down(why) }
+    }
+    fn late(name: str, now: i64) -> Vec<str> fails { no.Down } {
+        known(names, name)?
+        let all = try { sql.query_as<Late>("select id from ${name}_rows where due <= ?1 order by due, id", [sql.int(now)])? } catch { why => fail down(why) }
+        [one.id.clone() for one in all]
+    }
+    fn take(name: str, now: i64, again: i64) -> Option<no.Owed> fails { no.Down } {
+        known(names, name)?
+        let one = try { sql.returning_opt<Take>(
+            "update ${name}_jobs set at = ?1 where n = (select n from ${name}_jobs where at <= ?2 order by at, n limit 1) returning n, id, job",
+            [sql.int(again), sql.int(now)],
+        )? } catch { why => fail down(why) }
+        match one { .Some(j) => .Some(no.Owed { n: j.n, id: j.id.clone(), job: j.job.clone() }), .None => .None }
+    }
+    fn done(name: str, n: i64) fails { no.Down } {
+        known(names, name)?
+        let _ = try { sql.exec("delete from ${name}_jobs where n = ?1", [sql.int(n)])? } catch { why => fail down(why) }
+    }
+}
+
+/// The row and its jobs, or neither.
+priv fn write(name: str, id: str, was: Option<i64>, text: str, due: Option<i64>, jobs: Vec<str>) -> bool needs { sql.Db } fails { sql.Error } {
+    let when = match due { .Some(ms) => sql.int(ms), .None => sql.null() }
+    // On the disk before it answers. Each time: a connection that broke is replaced by one that does not wait for that.
+    sql.exec_script("pragma synchronous = full; pragma fullfsync = on")?
+    sql.tx_write() { tx =>
+        let rows = match was {
+            .None => run(tx.id(), "insert into ${name}_rows (id, revision, row, due) values (?1, 0, ?2, ?3) on conflict do nothing",
+                [sql.text(id), sql.text(text), when])?,
+            .Some(revision) => run(tx.id(), "update ${name}_rows set revision = revision + 1, row = ?2, due = ?3 where id = ?1 and revision = ?4",
+                [sql.text(id), sql.text(text), when, sql.int(revision)])?,
+        }
+        if rows == 1 {
+            for job in jobs { let _ = run(tx.id(), "insert into ${name}_jobs (id, job) values (?1, ?2)", [sql.text(id), sql.text(job)])? }
+        }
+        rows == 1
+    }?
+}
+priv fn run(tx: u64, statement: str, values: Vec<sql.Val>) -> i64 needs { sql.Db } fails { sql.Error } {
+    match sql.Db.run(.In(tx), .Exec, statement, values, 0)? { .Exec { changes } => changes, .Rows { .. } => fail sql.Error.Internal }
+}

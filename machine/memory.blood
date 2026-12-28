@@ -1,0 +1,51 @@
+/// Rows in memory, for tests.
+namespace no
+
+@derive(Eq, std.Hash, std.Show)
+struct Kept { table: str, id: str, revision: i64, text: str, due: Option<i64> }
+@derive(Eq, std.Hash, std.Show)
+struct Job { table: str, n: i64, id: str, job: str, at: i64 }
+@derive(Eq, std.Hash, std.Show)
+struct World { rows: Vec<Kept>, jobs: Vec<Job>, next: i64 }
+
+fn World.read(w: World, table: str, id: str) -> Option<Row> {
+    for r in w.rows { if r.table == table && r.id == id { return .Some(Row { revision: r.revision, text: r.text.clone() }) } }
+    .None
+}
+fn World.save(mut w: World, table: str, id: str, was: Option<i64>, text: str, due: Option<i64>, jobs: Vec<str>) -> bool {
+    let there = w.read(table, id)
+    match (there, was) {
+        (.None, .None) => w.rows.push(Kept { table: table.clone(), id: id.clone(), revision: 0, text: text.clone(), due }),
+        (.Some(row), .Some(revision)) if row.revision == revision => {
+            for r in mut w.rows { if r.table == table && r.id == id { r.revision = revision + 1; r.text = text.clone(); r.due = due } }
+        },
+        _ => return false,
+    }
+    for job in jobs {
+        w.next += 1
+        w.jobs.push(Job { table: table.clone(), n: w.next, id: id.clone(), job: job.clone(), at: 0 })
+    }
+    true
+}
+fn World.late(w: World, table: str, now: i64) -> Vec<str> {
+    let all = [(r.due ?? 0, r.id.clone()) for r in w.rows if r.table == table && r.due is .Some(d) && d <= now]
+    all.sort_by_key { one => one.0 }
+    [id.clone() for (_, id) in all]
+}
+fn World.take(mut w: World, table: str, now: i64, again: i64) -> Option<Owed> {
+    let first: Option<(i64, i64)> = .None
+    for j in w.jobs { if j.table == table && j.at <= now && (first is .None || first is .Some(f) && (j.at, j.n) < f) { first = .Some((j.at, j.n)) } }
+    let .Some((_, n)) = first else { return .None }
+    for j in mut w.jobs { if j.table == table && j.n == n { j.at = again; return .Some(Owed { n, id: j.id.clone(), job: j.job.clone() }) } }
+    .None
+}
+fn World.done(mut w: World, table: str, n: i64) { w.jobs.retain { j => j.table != table || j.n != n } }
+
+pub layer InMemory: Rows {
+    let world: std.sync.Shared<std.sync.Mutex<World>> = std.sync.Shared.new_mutex<World>(World { rows: [], jobs: [], next: 0 })
+    fn read(table: str, id: str) -> Option<Row> { world.with_mutex { w => w.read(table, id) } }
+    fn save(table: str, id: str, was: Option<i64>, text: str, due: Option<i64>, jobs: Vec<str>) -> bool { world.with_mutex { w => w.save(table, id, was, text, due, jobs) } }
+    fn late(table: str, now: i64) -> Vec<str> { world.with_mutex { w => w.late(table, now) } }
+    fn take(table: str, now: i64, again: i64) -> Option<Owed> { world.with_mutex { w => w.take(table, now, again) } }
+    fn done(table: str, n: i64) { world.with_mutex { w => w.done(table, n) } }
+}

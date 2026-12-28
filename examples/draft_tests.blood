@@ -1,5 +1,6 @@
 namespace draft
 test "the newest text is what is kept" {
-    let moves = no.prove<Draft, Event, Job>()
-    std.test.expect(moves, "Empty\n  Saved on Wrote\n  stays on Clear\nSaved\n  Empty on Clear\n  Saved on Wrote\n  stays on Wrote\n")
+    let draft = no.check<Draft, Event, Job, Law>()
+    let moves = draft.moves().clone()
+    std.test.expect(moves, "Empty\n  Saved on Wrote\nSaved\n  Empty on Clear\n  Saved on Wrote\n")
 }

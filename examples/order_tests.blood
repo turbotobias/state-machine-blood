@@ -1,14 +1,58 @@
 namespace order
 test "nobody pays for nothing, and nobody sits for free" {
-    let moves = no.prove<Order, Event, Job>()
-    std.test.expect(moves, "Free Unasked\n  Held Unasked on Hold\n  stays on Leave, Refused, Late, Paid\nHeld Unasked\n  Free Unasked on Leave\n  Free Unasked on Late\n  Held Asked on Pay\n  stays on Hold, Refused, Paid\nHeld Asked\n  Held Unasked on Refused\n  Held Asked on Pay\n  Sold Taken on Paid\n  stays on Hold, Late\nSold Taken\n  Free Unasked on Leave\n  stays on Refused, Late, Paid\n")
+    let order = no.check<Order, Event, Job, Law>()
+    let moves = order.moves().clone()
+    std.test.expect(moves, "Free Unasked\n  Held Unasked on Hold\nHeld Unasked\n  Free Unasked on Leave\n  Free Unasked on Late\n  Held Asked on Pay\nHeld Asked\n  Held Unasked on Refused\n  Held Asked on Pay\n  Sold Taken on Paid\nSold Taken\n  Free Unasked on Leave\n")
 }
-test "it is kept, and goes on where it was" {
-    let order = no.hold<Order, Event, Job>()
-    order.hear(Event.Hold, 0)
-    order.hear(Event.Pay { ask: no.Id.new("one")? }, 5)
-    let again = no.open<Order>(order.save())?
-    assert again.due() == Option.Some(900_000)
-    assert again.hear(Event.Paid { receipt: no.Id.new("r1")? }, 10).len() == 0
-    assert again.state().seat is .Sold
+/// The bank says yes to everything, and `asked` keeps what it was asked.
+priv fn bank(orders: no.Proved<Order, Event, Job, Law>, mut asked: Vec<str>) needs { no.Rows, no.Outside, std.sys.Clock } fails { no.Down, no.Undone } {
+    orders.tick() { id, job =>
+        match job {
+            .Ask { ask } => { asked.push("$id ${ask.text()}"); .Came { e: .Paid { receipt: ask } } },
+            .GiveBack { .. } | .Say { .. } => .Done,
+        }
+    }?
+}
+
+test "it is saved, and does what it owes" {
+    let orders = no.check<Order, Event, Job, Law>()
+    provide { no.InMemory, no.Outsiders, std.sys.Clock.Test } {
+        assert orders.create("seat 1")?
+        assert !orders.create("seat 1")?
+        orders.send("seat 1", .Hold)?
+        orders.send("seat 1", .Pay { ask: no.Id.new("ask 1")? })?
+        let asked: Vec<str> = []
+        bank(orders, mut asked)?
+        bank(orders, mut asked)?
+        assert asked == ["seat 1 ask 1"]
+        assert orders.look("seat 1")?.seat is .Sold
+    }
+}
+
+test "a hold runs out by itself" {
+    let orders = no.check<Order, Event, Job, Law>()
+    provide { no.InMemory, no.Outsiders, std.sys.Clock.Test } {
+        orders.create("seat 1")?
+        orders.send("seat 1", .Hold)?
+        std.sys.Clock.TestControl.advance(std.time.seconds(15 * 60))
+        assert no.Rows.late("orders", 15 * 60_000)? == ["seat 1"]
+        bank(orders, mut [])?
+        assert no.Rows.late("orders", 60 * 60_000)? == []
+        assert orders.look("seat 1")?.seat is .Free
+    }
+}
+
+test "one that cannot be opened stops nothing else, and is told" {
+    let orders = no.check<Order, Event, Job, Law>()
+    provide { no.InMemory, no.Outsiders, std.sys.Clock.Test } {
+        // Sold, and never paid.
+        no.Rows.save("orders", "bad", .None, r#"{"seat":{"_tag":"Sold"},"charge":{"_tag":"Unasked"}}"#, .Some(0), [r#"{"_tag":"Ask","ask":"x"}"#])?
+        orders.create("seat 1")?
+        orders.send("seat 1", .Hold)?
+        orders.send("seat 1", .Pay { ask: no.Id.new("ask 1")? })?
+        let asked: Vec<str> = []
+        let told = try { bank(orders, mut asked)?; "" } catch { no.Undone { why } => why.clone(), _ => ? }
+        assert told.starts_with("bad is ") && told.contains("bad {\"_tag\":\"Ask\"")
+        assert orders.look("seat 1")?.seat is .Sold
+    }
 }

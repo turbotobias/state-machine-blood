@@ -1,17 +1,62 @@
-/// The proof: every state a machine can come to, every event in each, and nothing that must never happen.
+/// The proof: every event in every state there is, every law, and nothing left unsaid.
 namespace no
 
-/// The ids and the turns it is tried with: as many as a state and an event hold together, or it says so.
-priv const IDS: u64 = 4
+/// The ids and the turns it is tried with: as many as a state and an event hold together, or it is refused.
+priv const TRIED: u64 = 4
 impl std.Draw for Id {
-    fn draw(mut t: std.Tape) -> Self { Id.new(["a", "b", "c", "d"][t.pick(IDS)]) ?? Id { size: 0, bytes: [0u8; 79] } }
+    fn draw(mut t: std.Tape) -> Self { Id.new(["a", "b", "c", "d"][t.pick(TRIED)]) ?? any }
 }
-impl std.Show for Id { fn show(x: Self, mut s: str) { s.push("#"); s.push(x.text()) } }
-impl std.Draw for Turn { fn draw(mut t: std.Tape) -> Self { Turn { n: t.pick(IDS).to_i64() + 1 } } }
-impl std.Show for Turn { fn show(x: Self, mut s: str) { s.push("#${x.n}") } }
+/// `#` and the text, with all but letters, digits, `-` and `_` written as `\2e`.
+impl std.Show for Id {
+    fn show(x: Self, mut s: str) {
+        s.push("#")
+        for i in 0..x.size.to_u64() {
+            let b = x.bytes[i]
+            if is_plain(b) { s.push(std.text.from_utf8_slice([b]) ?? "") } else { s.push("\\${std.text.fmt_hex_u64(b.to_u64(), 2)}") }
+        }
+    }
+}
+priv fn is_plain(b: u8) -> bool { (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 95 || b == 92 }
+impl std.Draw for Turn { fn draw(mut t: std.Tape) -> Self { Turn { n: t.pick(TRIED).to_i64() + 1 } } }
+impl std.Show for Turn { fn show(x: Self, mut s: str) { s.push("~${x.n}") } }
 /// Nothing can look at a time, so one stands for all.
 impl std.Draw for Due { fn draw(mut _t: std.Tape) -> Self { Due { ms: 0 } } }
 impl std.Show for Due { fn show(_x: Self, mut s: str) { s.push("@due") } }
+
+/// What is shown, with the ids named in the order they come: two of one kind differ only in which ones they hold.
+/// With `ranks`, the turns too.
+priv fn kind(shown: str, ranks: bool) -> str {
+    let ids: Vec<str> = []
+    let turns: Vec<i64> = []
+    for word in words(shown) {
+        if word.starts_with("#") && !ids.contains(word) { ids.push(word.clone()) }
+        if word.starts_with("~") { let n = std.text.parse_i64(word[1..word.len()]) ?? 0; if !turns.contains(n) { turns.push(n) } }
+    }
+    turns.sort()
+    let out = ""
+    for word in words(shown) {
+        if word.starts_with("#") { out.push("#${ids.index_of(word) ?? 0}") }
+        else if ranks && word.starts_with("~") { out.push("~${turns.index_of(std.text.parse_i64(word[1..word.len()]) ?? 0) ?? 0}") }
+        else { out.push(word) }
+    }
+    out
+}
+/// Ids and turns on their own, and what is between them.
+priv fn words(shown: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let (from, inside): (u64, bool) = (0, false)
+    for i in 0..shown.len() {
+        let b = shown.byte(i)
+        let marks = b == 35 || b == 126
+        if marks || inside && !is_plain(b) {
+            if i > from { out.push(shown[from..i].clone()) }
+            from = i
+            inside = marks
+        }
+    }
+    if shown.len() > from { out.push(shown[from..shown.len()].clone()) }
+    out
+}
 
 /// Every value of a type, by counting through the choices that make one. None when there are more than `most`.
 priv fn every<T: std.Draw>(most: u64) -> Option<Vec<T>> {
@@ -34,152 +79,204 @@ priv fn every<T: std.Draw>(most: u64) -> Option<Vec<T>> {
 }
 
 /// A state as the proof tells it from others, and what was wrong with the move to it.
-priv struct Node<S> { at: S, seen: str, wrong: Option<str> }
-impl<S> std.Eq for Node<S> { fn eq(a: Self, b: Self) -> bool { a.seen == b.seen && a.wrong == b.wrong } }
-impl<S> std.Hash for Node<S> { fn hash(v: Self) -> u64 { std.Hash.hash(v.seen) } }
+priv struct Node<S> { at: S, key: str, wrong: Option<str> }
+impl<S> std.Eq for Node<S> { fn eq(a: Self, b: Self) -> bool { a.key == b.key && a.wrong == b.wrong } }
+impl<S> std.Hash for Node<S> { fn hash(v: Self) -> u64 { std.Hash.hash(v.key) } }
+priv struct Proving<S, E, J, L> { events: Vec<E>, laws: Vec<L>, saved: Vec<str> }
 
-priv struct Proving<S, E, J> { events: Vec<E> }
-
-priv fn moved<S: Machine<E, J> + std.Show, E: std.Show, J>(event: E, from: S) -> Node<S> {
+priv fn moved<S: Machine<E, J, L> + std.Show, E: std.Show, J, L: std.Show>(laws: Vec<L>, event: E, from: S) -> Node<S> {
     let jobs: Vec<J> = []
     let to = Machine.on(from, event, Now { ms: 0 }, mut jobs)
     let (heard, seen) = (std.text.show(event), std.text.show(to))
-    let (ids, turns): (u64, u64) = (0, 0)
-    for text in [heard.clone(), seen.clone()] {
-        for id in ["#a", "#b", "#c", "#d"] { if text.contains(id) { ids += 1 } }
-        for turn in ["#1", "#2", "#3", "#4"] { if text.contains(turn) { turns += 1 } }
-    }
-    let wrong: Option<str> = if Machine.due<S>(to).len() != seen.split("@due").len() - 1 {
-        .Some("it holds a time that never comes")
-    } else if ids > IDS || turns > IDS {
-        .Some("it holds more ids than the four it is tried with")
-    } else {
-        Machine.never<S>(from, event, to, jobs)
-    }
-    Node { at: to, seen, wrong }
+    let held: Vec<str> = []
+    for word in words("${from} ${heard}") { if (word.starts_with("#") || word.starts_with("~")) && !held.contains(word) { held.push(word.clone()) } }
+    let wrong: Option<str> = .None
+    if Machine.due<S>(to).len() != seen.split("@due").len() - 1 { wrong = .Some("it holds a time that never comes") }
+    if held.count_if("#") > TRIED || held.count_if("~") > TRIED { wrong = .Some("a state and an event hold more ids than the ${TRIED} it is tried with") }
+    for law in laws { if Machine.breaks<S>(law, from, event, to, jobs) { wrong = .Some("it breaks ${law}") } }
+    Node { at: to, key: kind(seen, false), wrong }
 }
+priv fn node<S: std.Show>(move at: S) -> Node<S> { Node { key: kind(std.text.show(at), false), at, wrong: .None } }
+priv fn first<S: Machine<E, J, L> + std.Show, E, J, L>() -> Node<S> { node(Machine.start<S>()) }
+priv fn opened<S: std.Show + std.Json>(text: str) -> Option<Node<S>> { try { .Some(node(std.json.decode<S>(text)?)) } catch { std.json.Bad { .. } => .None } }
+priv fn std.Vec.count_if(all: Vec<str>, first: str) -> u64 { let n: u64 = 0; for one in all { if one.starts_with(first) { n += 1 } }; n }
 
-/// An action is the place of an event in the list.
-impl<S: Machine<E, J> + std.Clone + std.Show, E: std.Clone + std.Show, J> verify.Model<Node<S>, u64> for Proving<S, E, J> {
-    fn init(_m: Self, mut out: Vec<Node<S>>) {
-        let at = Machine.start<S>()
-        out.push(Node { seen: std.text.show(at), at, wrong: .None })
+/// An action is the place of an event in the list; after those, a text that was saved, which is opened.
+impl<S: Machine<E, J, L> + std.Clone + std.Show + std.Json, E: std.Clone + std.Show, J, L: std.Show> verify.Model<Node<S>, u64> for Proving<S, E, J, L> {
+    fn init(_m: Self, mut out: Vec<Node<S>>) { out.push(first<S, E, J, L>()) }
+    fn actions(m: Self, _s: Node<S>, mut out: Vec<u64>) { for i in 0..m.events.len() + m.saved.len() { out.push(i) } }
+    fn step(m: Self, s: Node<S>, a: u64) -> Option<Node<S>> {
+        if a < m.events.len() { return .Some(moved<S, E, J, L>(m.laws, m.events[a], s.at)) }
+        if s.key != first<S, E, J, L>().key { return .None }
+        opened<S>(m.saved[a - m.events.len()])
     }
-    fn actions(m: Self, _s: Node<S>, mut out: Vec<u64>) { for i in 0..m.events.len() { out.push(i) } }
-    fn step(m: Self, s: Node<S>, a: u64) -> Option<Node<S>> { .Some(moved<S, E, J>(m.events[a], s.at)) }
     fn check(_m: Self, s: Node<S>, mut broken: Vec<verify.FailureId>) {
         if s.wrong is .Some(why) { broken.push(verify.FailureId.invariant(why, .Custom(why.clone()))) }
     }
 }
 
-/// Tries every event in every state it can come to, and gives back every move there is: keep that in the test, with
-/// `std.test.expect`. Fails with the shortest way to the first thing that is wrong.
-pub fn prove<S: Machine<E, J> + std.Clone + std.Show + std.Draw, E: std.Clone + std.Show + std.Draw, J: std.Show>() -> str needs { std.test.Asserts } {
-    let .Some(events) = every<E>(5_000) else { return endless("an event") }
-    let .Some(states) = every<S>(100_000) else { return endless("a state") }
-    let spec = verify.spec<Proving<S, E, J>, Node<S>, u64>(Proving<S, E, J> { events })
+/// What is wrong with it, and the shortest way there.
+@derive(std.Show)
+pub struct Wrong { why: str }
+priv const NOT_THERE: str = "which is not in `saved`: add it there, and take nothing away that was ever released"
+priv const ENDLESS: str = "holds a number or a text with no end: name what it can be, with an enum"
+
+/// Tries every event in every state it can come to. Only what this gives back can run: do it once, where the program
+/// starts, and in a test.
+pub fn prove<
+    S: Machine<E, J, L> + std.Clone + std.Show + std.Draw + std.Json,
+    E: std.Clone + std.Show + std.Draw, J: std.Clone + std.Show + std.Json, L: std.Show + std.Draw,
+>() -> Proved<S, E, J, L> fails { Wrong } {
+    let .Some(events) = every<E>(5_000) else { fail wrong("an event ${ENDLESS}") }
+    let .Some(states) = every<S>(100_000) else { fail wrong("a state ${ENDLESS}") }
+    let .Some(laws) = every<L>(1_000) else { fail wrong("a law ${ENDLESS}") }
+    let (table, saved, written, owed): (Option<str>, Vec<str>, Vec<str>, Vec<str>) = (.None, [], [], [])
+    if Machine.saved<S>() is .Some(past) {
+        if !is_table(past.table) { fail wrong("a table is named with a to z and _, and not ${past.table}") }
+        table = .Some(past.table.clone())
+        saved = past.states.clone()
+        for text in past.states {
+            let .Some(one) = opened<S>(text) else { fail wrong("what was saved as ${text} does not open any more") }
+            written.push(kind(std.text.show(one.at), true))
+        }
+        for text in past.jobs {
+            let job = try { std.json.decode<J>(text)? } catch { std.json.Bad { .. } => fail wrong("the job ${text} may still be owed, and does not open any more") }
+            owed.push(kind(std.text.show(job), true))
+        }
+    }
+    let spec = verify.spec<Proving<S, E, J, L>, Node<S>, u64>(Proving<S, E, J, L> { events, laws, saved })
     let found = spec.try_explore(.{ name: "no", max_states: .Some(100_000) })
     match found.verdict {
         .Proved { .. } => {},
-        .Violated { id, witness: .Trace { steps, .. }, .. } => refuse(told<S, E, J>(spec.model.events, id.op, steps)),
-        _ => return endless("a state"),
+        .Violated { id, witness: .Trace { steps, .. }, .. } => fail wrong(told<S, E, J, L>(spec.model, id.op, steps)),
+        _ => fail wrong("a state ${ENDLESS}"),
     }
-    let shown = [std.text.show(e) for e in spec.model.events]
-    let heard: Vec<bool> = [false for _ in shown]
-    let reached: Vec<str> = []
-    let moves: std.OrderedMap<str, Vec<str>> = std.OrderedMap.new<str, Vec<str>>()
+    let all = Tried<S, E, J> { cases: [], kinds: std.Set.new<str>(), heard: [], moves: std.OrderedMap.new<str, Vec<str>>(), real: [], jobs: [] }
     for i in 0..found.space.states_len() {
-        let .Some(one) = found.space.get_cloned(i) else { return endless("a state") }
-        for c in cases_in(one.seen) { if !reached.contains(c) { reached.push(c.clone()) } }
-        for (d, e) in Machine.due<S>(one.at) {
-            let jobs: Vec<J> = []
-            for (d2, e2) in Machine.due<S>(Machine.on(one.at, e, Now { ms: d.ms }, mut jobs)) {
-                if d2.ms <= d.ms && std.text.show(e) == std.text.show(e2) { refuse("${one.seen}: when its time comes it comes again at once, for ever") }
-            }
-        }
-        let after = [did<S, E, J>(one.at, e) for e in spec.model.events]
-        let line = moves.get(short(one.seen)) ?? []
-        let left = Machine.ends<S>(one.at)
-        for at in 0..shown.len() {
-            if after[at] == one.seen { continue }
-            heard[at] = true
-            if after[at].split(" + ")[0] == one.seen { continue }
-            left = true
-            let to = "${short(after[at].split(" + ")[0])} on ${shown[at].split(" ")[0].split(".")[1]}"
-            if !line.contains(to) { line.push(to) }
-            if same_for_any(shown, after, at) { refuse("${one.seen} on ${shown[at]} goes the same way whichever id it says: compare it, or keep it") }
-        }
-        let names: Vec<str> = []
-        for at in 0..shown.len() {
-            let name = shown[at].split(" ")[0]
-            if names.contains(name.clone()) { continue }
-            if ![k for k in 0..shown.len() if shown[k].split(" ")[0] == name].any({ k => after[k] != one.seen }) { names.push(name.clone()) }
-        }
-        let stays = "stays on ${std.text.join([n.split(".")[1].clone() for n in names], ", ")}"
-        if names.len() > 0 && !line.contains(stays) { line.push(stays) }
-        if !left { refuse("nothing leaves ${one.seen}: say so in `ends`, or let something") }
-        moves.insert(short(one.seen), line)
+        let .Some(one) = found.space.get_cloned(i) else { fail wrong("a state was lost") }
+        all.state<S, E, J, L>(spec.model.events, one.at)?
     }
-    for at in 0..shown.len() { if !heard[at] { refuse("no state answers ${shown[at]}") } }
-    for s in states {
-        for c in cases_in(std.text.show(s)) { if !reached.contains(c) { refuse("nothing leads to ${c}") } }
+    for e in spec.model.events { if !all.heard.contains(kind(std.text.show(e), true)) { fail wrong("no state answers ${e}") } }
+    for s in states { for c in cases_in(std.text.show(s)) { if !all.cases.contains(c) { fail wrong("nothing leads to ${c}") } } }
+    if table.is_some() {
+        for (at, _, _, _) in all.real { if !written.contains(kind(std.text.show(at), true)) { fail wrong("it can be saved as ${std.json.encode(at)}, ${NOT_THERE}") } }
+        for jobs in all.jobs { for job in jobs { if !owed.contains(kind(std.text.show(job), true)) { fail wrong("it can owe ${std.json.encode(job)}, ${NOT_THERE}") } } }
     }
-    let out = ""
-    for (from, line) in moves.entries() {
-        out.push("${from}\n")
-        for to in line { out.push("  ${to}\n") }
-    }
-    out
+    for law in spec.model.laws { if !all.can_break<S, E, J, L>(law, states) { fail wrong("nothing could break ${law}: it says nothing") } }
+    let moves = ""
+    for (from, line) in all.moves.entries() { moves.push("${from}\n"); for to in line { moves.push("${to}\n") } }
+    Proved { kinds: all.kinds, moves, table }
 }
 
-priv fn endless(what: str) -> str needs { std.test.Asserts } {
-    refuse("${what} holds a number or a text with no end: name what it can be, with an enum")
-    ""
+/// The same in a test, which says what is wrong.
+pub fn check<
+    S: Machine<E, J, L> + std.Clone + std.Show + std.Draw + std.Json,
+    E: std.Clone + std.Show + std.Draw, J: std.Clone + std.Show + std.Json, L: std.Show + std.Draw,
+>() -> Proved<S, E, J, L> needs { std.test.Asserts } {
+    try { prove<S, E, J, L>()? } catch { Wrong { why } => {
+        std.test.fail_msg(why)
+        Proved { kinds: std.Set.new<str>(), moves: "", table: .None }
+    } }
 }
-priv fn refuse(why: str) needs { std.test.Asserts } { std.test.fail_msg(why) }
 
-/// All that one event does, in words.
-priv fn did<S: Machine<E, J> + std.Show, E, J: std.Show>(from: S, e: E) -> str {
-    let jobs: Vec<J> = []
-    let out = std.text.show(Machine.on(from, e, Now { ms: 0 }, mut jobs))
-    for j in jobs { out.push(" + ${j}") }
-    out
+/// What was seen on the way: the cases that a state can be, the kinds, the events that did something, the moves in
+/// words, one of every kind of state and event, and every list of jobs.
+priv struct Tried<S, E, J> { cases: Vec<str>, kinds: std.Set<str>, heard: Vec<str>, moves: std.OrderedMap<str, Vec<str>>, real: Vec<(S, E, S, Vec<J>)>, jobs: Vec<Vec<J>> }
+
+/// What an event does, in words, and whether that is nothing at all.
+@derive(Eq)
+priv struct After { to: str, jobs: str, nothing: bool }
+
+/// Everything about one state that the laws do not say.
+priv fn Tried.state<S: Machine<E, J, L> + std.Clone + std.Show + std.Json, E: std.Clone + std.Show, J: std.Clone + std.Show + std.Json, L>(
+    mut all: Tried<S, E, J>, events: Vec<E>, at: S,
+) fails { Wrong } {
+    let shown = std.text.show(at)
+    let text = std.json.encode(at)
+    let again = try { std.json.encode(std.json.decode<S>(text)?) } catch { std.json.Bad { .. } => "nothing" }
+    if again != text { fail wrong("${shown} is saved as ${text}, which opens as ${again}") }
+    for (d, e) in Machine.due<S>(at) {
+        let jobs: Vec<J> = []
+        for (d2, e2) in Machine.due<S>(Machine.on(at, e, Now { ms: d.ms }, mut jobs)) {
+            if d2.ms <= d.ms && std.text.show(e) == std.text.show(e2) { fail wrong("${shown}: when its time comes it comes again at once, for ever") }
+        }
+    }
+    let line = all.moves.get(short(shown)) ?? []
+    let left = Machine.ends<S>(at)
+    let names = [std.text.show(e) for e in events]
+    let after: Vec<After> = []
+    for e in events {
+        let jobs: Vec<J> = []
+        let to = Machine.on(at, e, Now { ms: 0 }, mut jobs)
+        // A minute later: what only moves a time is not nothing.
+        let later = Machine.on(at, e, Now { ms: 60_000 }, mut [])
+        after.push(After { to: std.text.show(to), jobs: "${jobs}", nothing: jobs.len() == 0 && std.json.encode(later) == text })
+        for job in jobs {
+            let there = try { std.text.show(std.json.decode<J>(std.json.encode(job))?) } catch { std.json.Bad { .. } => "nothing" }
+            if there != std.text.show(job) { fail wrong("the job ${job} is saved as ${std.json.encode(job)}, which opens as ${there}") }
+        }
+        if !all.jobs.any({ one => "$one" == "$jobs" }) { all.jobs.push(jobs.clone()) }
+        all.real.push((at.clone(), e.clone(), to, jobs))
+    }
+    let silent: Vec<str> = []
+    for i in 0..names.len() {
+        if after[i].nothing { if !silent.contains(case_of(names[i])) { silent.push(case_of(names[i])) }; continue }
+        if !all.heard.contains(kind(names[i], true)) { all.heard.push(kind(names[i], true)) }
+        if after[i].to == shown { continue }
+        left = true
+        let to = "  ${short(after[i].to)} on ${case_of(names[i])}"
+        if !line.contains(to) { line.push(to) }
+        if same_for_any(names, after, i) { fail wrong("${shown} on ${names[i]} goes the same way whichever id it says: compare it, or keep it") }
+    }
+    let said = [case_of(std.text.show(e)) for e in Machine.ignores<S>(at)]
+    for one in silent { if !said.contains(one) { fail wrong("${shown} does nothing on ${one}, and does not say so: answer it, or put it in `ignores`") } }
+    for one in said { if !silent.contains(one) { fail wrong("${shown} says that it ignores ${one}, and it always answers that") } }
+    if !left { fail wrong("nothing leaves ${shown}: say so in `ends`, or let something") }
+    for c in cases_in(shown) { if !all.cases.contains(c) { all.cases.push(c.clone()) } }
+    all.kinds.insert(kind(shown, true))
+    all.moves.insert(short(shown), line)
+}
+
+/// Whether some single mistake would break this law: another state than the one it goes to, or the jobs of another move.
+priv fn Tried.can_break<S: Machine<E, J, L>, E, J, L>(all: Tried<S, E, J>, law: L, states: Vec<S>) -> bool {
+    for (from, e, to, jobs) in all.real {
+        for wrong in all.jobs { if Machine.breaks<S>(law, from, e, to, wrong) { return true } }
+        for wrong in states { if Machine.breaks<S>(law, from, e, wrong, jobs) { return true } }
+    }
+    false
 }
 
 /// Whether an id in an event makes no difference to what it does. Two events that differ in one id differ in one letter.
-priv fn same_for_any(shown: Vec<str>, after: Vec<str>, at: u64) -> bool {
-    let e: view str = shown[at]
+priv fn same_for_any(names: Vec<str>, after: Vec<After>, at: u64) -> bool {
+    let e: view str = names[at]
     for i in 1..e.len() {
-        if e.byte(i - 1) != 35 { continue }
-        let others = [k for k in 0..shown.len() if k != at && shown[k].len() == e.len() && shown[k][0..i] == e[0..i] && shown[k][i + 1..e.len()] == e[i + 1..e.len()]]
-        if others.len() > 0 && !others.any({ k => after[k] != after[at] }) { return true }
+        if e.byte(i - 1) != 35 && e.byte(i - 1) != 126 { continue }
+        let others = [k for k in 0..names.len() if k != at && names[k].len() == e.len() && names[k][0..i] == e[0..i] && names[k][i + 1..e.len()] == e[i + 1..e.len()]]
+        if others.len() > 0 && !others.any({ k => after[k].to != after[at].to || after[k].jobs != after[at].jobs }) { return true }
     }
     false
 }
 
 /// `Sending.Posting` and `What.File` of `Sending.Posting { ask: #a, what: What.File }`.
-priv fn cases_in(shown: str) -> Vec<str> {
-    [word.replace(",", "") for word in shown.split(" ") if word.contains(".")]
-}
+priv fn cases_in(shown: str) -> Vec<str> { [word.replace(",", "") for word in shown.split(" ") if word.contains(".")] }
 /// `Posting File` of the same.
-priv fn short(shown: str) -> str {
-    let out = ""
-    for c in cases_in(shown) {
-        if out.len() > 0 { out.push(" ") }
-        out.push(c.split(".")[1])
-    }
-    out
-}
+priv fn short(shown: str) -> str { std.text.join([case_of(c) for c in cases_in(shown)], " ") }
+/// `Posting` of the same.
+priv fn case_of(shown: str) -> str { shown.split(" ")[0].split(".")[1].clone() }
 
 /// The move that is wrong comes first: a failed check shows 200 letters.
-priv fn told<S: Machine<E, J> + std.Clone + std.Show, E: std.Clone + std.Show, J>(events: Vec<E>, why: str, steps: Vec<u64>) -> str {
-    let at = Machine.start<S>()
+priv fn told<S: Machine<E, J, L> + std.Clone + std.Show + std.Json, E: std.Clone + std.Show, J, L: std.Show>(m: Proving<S, E, J, L>, why: str, steps: Vec<u64>) -> str {
+    let at = first<S, E, J, L>()
     let (last, way) = ("", "")
     for a in steps {
-        let next = moved<S, E, J>(events[a], at)
-        last = "${at} on ${events[a]} -> ${next.seen}"
-        way.push("${events[a]}, ")
-        at = next.at
+        let .Some(next) = verify.Model.step(m, at, a) else { break }
+        let by = if a < m.events.len() { std.text.show(m.events[a]) } else { "opened" }
+        last = "${at.at} on ${by} -> ${next.at}"
+        way.push("${by}; ")
+        at = next
     }
     "${why}: ${last}, after ${way}"
+}
+priv fn wrong(why: str) -> Wrong {
+    Wrong { why: std.text.join([if word.contains(".") && !word.contains("\"") { word.split(".")[1].clone() } else { word.clone() } for word in why.split(" ")], " ") }
 }

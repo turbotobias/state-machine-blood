@@ -2,8 +2,10 @@
 namespace order
 
 @derive(Copy, std.Show, std.Draw, std.Json)
+@std.Json(tag: "_tag", deny_unknown_fields)
 pub enum Seat { Free, Held { until: no.Due }, Sold }
 @derive(Copy, std.Show, std.Draw, std.Json)
+@std.Json(tag: "_tag", deny_unknown_fields)
 pub enum Charge {
     Unasked,
     /// The bank may already have the money, so only the bank ends it.
@@ -11,16 +13,31 @@ pub enum Charge {
     Taken { receipt: no.Id },
 }
 @derive(Copy, std.Show, std.Draw, std.Json)
+@std.Json(deny_unknown_fields)
 pub struct Order { pub seat: Seat, pub charge: Charge }
 
-@derive(Copy, std.Show, std.Draw)
+@derive(Copy, std.Show, std.Draw, std.Json)
+@std.Json(tag: "_tag", deny_unknown_fields)
 pub enum Event { Hold, Leave, Pay { ask: no.Id }, Paid { receipt: no.Id }, Refused, Late }
-@derive(Copy, Eq, std.Show)
+@derive(Copy, Eq, std.Show, std.Json)
+@std.Json(tag: "_tag", deny_unknown_fields)
 pub enum Job { Ask { ask: no.Id }, GiveBack { receipt: no.Id }, Say { why: Why } }
-@derive(Copy, Eq, std.Show)
+@derive(Copy, Eq, std.Show, std.Json)
 pub enum Why { AlreadyTaken, AlreadyPaid, OnItsWay, NoSeat }
 
-impl no.Machine<Event, Job> for Order {
+@derive(Copy, std.Show, std.Draw)
+pub enum Law {
+    /// Somebody would sit there for free.
+    SoldAndPaid,
+    /// Two would pay for the same seat.
+    PaidAndSold,
+    /// They would pay for nothing.
+    HeldWhileTheBankHasIt,
+    /// They would think it is on its way.
+    GivenBackWithTheMoney,
+}
+
+impl no.Machine<Event, Job, Law> for Order {
     fn start() -> Self { Order { seat: .Free, charge: .Unasked } }
 
     fn on(s: Self, e: Event, now: no.Now, mut jobs: Vec<Job>) -> Self {
@@ -52,14 +69,42 @@ impl no.Machine<Event, Job> for Order {
         match s.seat { .Held { until } => [(until, .Late)], .Free | .Sold => [] }
     }
 
-    fn never(from: Self, _e: Event, to: Self, jobs: Vec<Job>) -> Option<str> {
-        let back = jobs.any { j => j is .GiveBack { .. } }
-        match (from.seat, from.charge, to.seat, to.charge) {
-            (_, _, .Sold, .Unasked | .Asked { .. }) => .Some("a seat sold and not paid: somebody would sit there for free"),
-            (_, _, .Free | .Held { .. }, .Taken { .. }) => .Some("money taken for a seat that is gone: two would pay for the same seat"),
-            (.Held { .. }, .Asked { .. }, .Free, _) => .Some("the seat let go while the money is on its way: they would pay for nothing"),
-            (_, .Taken { .. }, _, .Unasked) if !back => .Some("not given back: they would think it is on its way"),
-            _ => .None,
+    fn ignores(s: Self) -> Vec<Event> {
+        match (s.seat, s.charge) {
+            (.Free, _) => [.Leave, .Paid { receipt: no.any }, .Refused, .Late],
+            (.Held { .. }, .Unasked) => [.Hold, .Paid { receipt: no.any }, .Refused],
+            (.Held { .. }, _) => [.Hold],
+            (.Sold, _) => [.Paid { receipt: no.any }, .Refused, .Late],
         }
+    }
+
+    fn breaks(law: Law, from: Self, _e: Event, to: Self, jobs: Vec<Job>) -> bool {
+        match law {
+            .SoldAndPaid => to.seat is .Sold && !(to.charge is .Taken { .. }),
+            .PaidAndSold => to.charge is .Taken { .. } && !(to.seat is .Sold),
+            .HeldWhileTheBankHasIt => from.charge is .Asked { .. } && to.seat is .Free,
+            .GivenBackWithTheMoney => from.charge is .Taken { .. } && to.charge is .Unasked && !jobs.any({ j => j is .GiveBack { .. } }),
+        }
+    }
+
+    fn saved() -> Option<no.Saved> {
+        .Some(no.Saved {
+            table: "orders",
+            states: [
+                r#"{"seat":{"_tag":"Free"},"charge":{"_tag":"Unasked"}}"#,
+                r#"{"seat":{"_tag":"Held","until":0},"charge":{"_tag":"Unasked"}}"#,
+                r#"{"seat":{"_tag":"Held","until":0},"charge":{"_tag":"Asked","ask":"a","again":false}}"#,
+                r#"{"seat":{"_tag":"Held","until":0},"charge":{"_tag":"Asked","ask":"a","again":true}}"#,
+                r#"{"seat":{"_tag":"Sold"},"charge":{"_tag":"Taken","receipt":"a"}}"#,
+            ],
+            jobs: [
+                r#"{"_tag":"Ask","ask":"a"}"#,
+                r#"{"_tag":"GiveBack","receipt":"a"}"#,
+                r#"{"_tag":"Say","why":"NoSeat"}"#,
+                r#"{"_tag":"Say","why":"OnItsWay"}"#,
+                r#"{"_tag":"Say","why":"AlreadyPaid"}"#,
+                r#"{"_tag":"Say","why":"AlreadyTaken"}"#,
+            ],
+        })
     }
 }
