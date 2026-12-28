@@ -20,6 +20,7 @@ IN_A_MACHINE = [
 ('order','a number in an event',[R('Refused, Late }','Refused, Late, Code { code: u64 } }')]),
 ('order','a number with no end',[R('pub charge: Charge }','pub charge: Charge, pub tries: u64 = 0 }')]),
 ('order','A LAW THAT CATCHES NOTHING',[R('.HeldWhileTheBankHasIt => from.charge is .Asked { .. } && to.seat is .Free','.HeldWhileTheBankHasIt => from.charge is .Asked { .. } && from.seat is .Free')]),
+('order','a second payment kept, and nobody told',[R('            (_, .Taken { receipt }, .Paid { receipt: second }) if second != receipt => { jobs.push(.GiveBack { receipt: second }); s },\n','')]),
 ('draft','an older one wins',[R('if turn.newer(last) =>','=>')]),
 ('draft','an event forgotten in one state',[R('(.Saved { .. }, .Clear) => .Empty,','')]),
 ('order','UNPROVED: made by hand',None),('order','UNPROVED: a state put in',None),

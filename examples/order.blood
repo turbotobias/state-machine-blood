@@ -35,6 +35,8 @@ pub enum Law {
     HeldWhileTheBankHasIt,
     /// They would think it is on its way.
     GivenBackWithTheMoney,
+    /// The bank would take it, and nobody would know.
+    NoMoneyIsForgotten,
 }
 
 impl no.Machine<Event, Job, Law> for Order {
@@ -57,6 +59,8 @@ impl no.Machine<Event, Job, Law> for Order {
             (.Held { .. }, .Asked { .. }, .Refused) => Order { charge: .Unasked, ..s },
             (.Sold, .Taken { receipt }, .Leave) => { jobs.push(.GiveBack { receipt }); Order.start() },
 
+            (_, .Taken { receipt }, .Paid { receipt: second }) if second != receipt => { jobs.push(.GiveBack { receipt: second }); s },
+            (_, .Unasked, .Paid { receipt }) => { jobs.push(.GiveBack { receipt }); s },
             (_, .Asked { .. }, .Pay { .. } | .Leave) => { jobs.push(.Say { why: .OnItsWay }); s },
             (_, .Taken { .. }, .Pay { .. }) => { jobs.push(.Say { why: .AlreadyPaid }); s },
             (.Free, _, .Pay { .. }) => { jobs.push(.Say { why: .NoSeat }); s },
@@ -71,19 +75,21 @@ impl no.Machine<Event, Job, Law> for Order {
 
     fn ignores(s: Self) -> Vec<Event> {
         match (s.seat, s.charge) {
-            (.Free, _) => [.Leave, .Paid { receipt: no.any }, .Refused, .Late],
-            (.Held { .. }, .Unasked) => [.Hold, .Paid { receipt: no.any }, .Refused],
+            (.Free, _) => [.Leave, .Refused, .Late],
+            (.Held { .. }, .Unasked) => [.Hold, .Refused],
             (.Held { .. }, _) => [.Hold],
             (.Sold, _) => [.Paid { receipt: no.any }, .Refused, .Late],
         }
     }
 
-    fn breaks(law: Law, from: Self, _e: Event, to: Self, jobs: Vec<Job>) -> bool {
+    fn breaks(law: Law, from: Self, e: Event, to: Self, jobs: Vec<Job>) -> bool {
         match law {
             .SoldAndPaid => to.seat is .Sold && !(to.charge is .Taken { .. }),
             .PaidAndSold => to.charge is .Taken { .. } && !(to.seat is .Sold),
             .HeldWhileTheBankHasIt => from.charge is .Asked { .. } && to.seat is .Free,
             .GivenBackWithTheMoney => from.charge is .Taken { .. } && to.charge is .Unasked && !jobs.any({ j => j is .GiveBack { .. } }),
+            .NoMoneyIsForgotten => e is .Paid { receipt } && !(to.charge is .Taken { receipt: kept } && kept == receipt)
+                && !jobs.any({ j => j is .GiveBack { receipt: back } && back == receipt }),
         }
     }
 
