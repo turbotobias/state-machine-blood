@@ -1,5 +1,5 @@
 /// Rows in memory, for tests.
-namespace no
+namespace machine
 
 @derive(Eq, std.Hash, std.Show)
 struct Kept { table: str, id: str, revision: i64, text: str, due: Option<i64> }

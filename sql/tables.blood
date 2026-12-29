@@ -1,31 +1,31 @@
 /// Rows in SQLite: `orders_rows` and `orders_jobs`, for a machine that is saved in `orders`.
-namespace no.sql
+namespace machine.sql
 
 @derive(sql.Row) priv struct Read { revision: i64, row: str }
 @derive(sql.Row) priv struct Take { n: i64, id: str, job: str }
 /// A name in a statement: letters, digits and `_`, or the statement is not sent. All else in one is a value.
 priv fn rows(name: str) -> sql.Query { sql.ident("${name}_rows") }
 priv fn jobs_of(name: str) -> sql.Query { sql.ident("${name}_jobs") }
-priv fn down(name: str, why: sql.Error) -> no.Down { no.Down { why: "${name}: ${why}" } }
+priv fn down(name: str, why: sql.Error) -> machine.Down { machine.Down { why: "${name}: ${why}" } }
 
-/// `provide { sql.sqlite.Open(path, .{}), no.sql.Tables(["orders"]) }`
-pub layer Tables(names: Vec<str>): no.Rows needs { sql.Db } fails { sql.Error } {
+/// `provide { sql.sqlite.Open(path, .{}), machine.sql.Tables(["orders"]) }`
+pub layer Tables(names: Vec<str>): machine.Rows needs { sql.Db } fails { sql.Error } {
     let _made: () = make(names)?
-    fn read(name: str, id: str) -> Option<no.Row> fails { no.Down } {
+    fn read(name: str, id: str) -> Option<machine.Row> fails { machine.Down } {
         let found = try { sql"select revision, row from ${rows(name)} where id = $id".query_opt<Read>()? } catch { why => fail down(name, why) }
-        match found { .Some(r) => .Some(no.Row { revision: r.revision, text: r.row.clone() }), .None => .None }
+        match found { .Some(r) => .Some(machine.Row { revision: r.revision, text: r.row.clone() }), .None => .None }
     }
-    fn save(name: str, id: str, was: Option<i64>, text: str, due: Option<i64>, jobs: Vec<str>) -> bool fails { no.Down } {
+    fn save(name: str, id: str, was: Option<i64>, text: str, due: Option<i64>, jobs: Vec<str>) -> bool fails { machine.Down } {
         try { write(name, id, was, text, due, jobs)? } catch { why => fail down(name, why) }
     }
-    fn late(name: str, now: i64) -> Vec<str> fails { no.Down } {
+    fn late(name: str, now: i64) -> Vec<str> fails { machine.Down } {
         try { sql.column<str>(sql"select id from ${rows(name)} where due <= $now order by due, id")? } catch { why => fail down(name, why) }
     }
-    fn take(name: str, now: i64, again: i64) -> Option<no.Owed> fails { no.Down } {
+    fn take(name: str, now: i64, again: i64) -> Option<machine.Owed> fails { machine.Down } {
         let one = try { sql"update ${jobs_of(name)} set at = $again where n = (select n from ${jobs_of(name)} where at <= $now order by at, n limit 1) returning n, id, job".returning_opt<Take>()? } catch { why => fail down(name, why) }
-        match one { .Some(j) => .Some(no.Owed { n: j.n, id: j.id.clone(), job: j.job.clone() }), .None => .None }
+        match one { .Some(j) => .Some(machine.Owed { n: j.n, id: j.id.clone(), job: j.job.clone() }), .None => .None }
     }
-    fn done(name: str, n: i64) fails { no.Down } {
+    fn done(name: str, n: i64) fails { machine.Down } {
         let _ = try { sql"delete from ${jobs_of(name)} where n = $n".exec()? } catch { why => fail down(name, why) }
     }
 }

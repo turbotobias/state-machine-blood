@@ -1,5 +1,5 @@
 /// No unintended state: a machine is an enum and a few functions, and only one that is proved can run.
-namespace no
+namespace machine
 
 /// `E` is what can happen, `J` what is to be done about it, `L` the laws. None of it can read a clock, a file or an
 /// id: these functions say no `needs`, so Blood refuses it.
@@ -106,7 +106,7 @@ impl std.Json for Id {
     fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
         let from = at
         let text = std.Json.from_json_at<str>(bytes, mut at, depth)?
-        try { Id.new(text)? } catch { TooLong { .. } => fail std.json.Bad { at: from, expected: "no.Id", found: .Str } }
+        try { Id.new(text)? } catch { TooLong { .. } => fail std.json.Bad { at: from, expected: "machine.Id", found: .Str } }
     }
-    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "no.Id", found: .Missing } }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "machine.Id", found: .Missing } }
 }

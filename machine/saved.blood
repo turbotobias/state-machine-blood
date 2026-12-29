@@ -1,5 +1,5 @@
 /// Saving: a row for each, and the jobs it still owes, kept in the same breath.
-namespace no
+namespace machine
 
 /// Where rows are. Each of these is one transaction, done whole or not at all.
 pub service Rows {

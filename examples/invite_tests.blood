@@ -1,0 +1,8 @@
+namespace invite
+test "nobody gets in late" {
+    let invites = machine.check<Invite, Event, Job, Law>()
+    let moves = invites.moves().clone()
+    std.test.expect(moves, "New on Send -> Sent @due + Mail
+Sent @due on Accept -> Accepted + Welcome
+Sent @due on Late -> Expired")
+}

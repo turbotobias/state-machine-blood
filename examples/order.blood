@@ -3,14 +3,14 @@ namespace order
 
 @derive(Copy, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag", deny_unknown_fields)
-pub enum Seat { Free, Held { until: no.Due }, Sold }
+pub enum Seat { Free, Held { until: machine.Due }, Sold }
 @derive(Copy, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag", deny_unknown_fields)
 pub enum Charge {
     Unasked,
     /// The bank may already have the money, so only the bank ends it.
-    Asked { ask: no.Id, again: bool },
-    Taken { receipt: no.Id },
+    Asked { ask: machine.Id, again: bool },
+    Taken { receipt: machine.Id },
 }
 @derive(Copy, std.Show, std.Draw, std.Json)
 @std.Json(deny_unknown_fields)
@@ -18,10 +18,10 @@ pub struct Order { pub seat: Seat, pub charge: Charge }
 
 @derive(Copy, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag", deny_unknown_fields)
-pub enum Event { Hold, Leave, Pay { ask: no.Id }, Paid { receipt: no.Id }, Refused, Late }
+pub enum Event { Hold, Leave, Pay { ask: machine.Id }, Paid { receipt: machine.Id }, Refused, Late }
 @derive(Copy, Eq, std.Show, std.Json)
 @std.Json(tag: "_tag", deny_unknown_fields)
-pub enum Job { Ask { ask: no.Id }, GiveBack { receipt: no.Id }, Say { why: Why } }
+pub enum Job { Ask { ask: machine.Id }, GiveBack { receipt: machine.Id }, Say { why: Why } }
 @derive(Copy, Eq, std.Show, std.Json)
 pub enum Why { AlreadyTaken, AlreadyPaid, OnItsWay, NoSeat }
 
@@ -39,10 +39,10 @@ pub enum Law {
     NoMoneyIsForgotten,
 }
 
-impl no.Machine<Event, Job, Law> for Order {
+impl machine.Machine<Event, Job, Law> for Order {
     fn start() -> Self { Order { seat: .Free, charge: .Unasked } }
 
-    fn on(s: Self, e: Event, now: no.Now, mut jobs: Vec<Job>) -> Self {
+    fn on(s: Self, e: Event, now: machine.Now, mut jobs: Vec<Job>) -> Self {
         match (s.seat, s.charge, e) {
             (.Free, .Unasked, .Hold) => Order { seat: .Held { until: now.plus(900_000) }, ..s },
             (.Held { .. }, .Unasked, .Leave | .Late) => Order { seat: .Free, ..s },
@@ -69,7 +69,7 @@ impl no.Machine<Event, Job, Law> for Order {
         }
     }
 
-    fn due(s: Self) -> Vec<(no.Due, Event)> {
+    fn due(s: Self) -> Vec<(machine.Due, Event)> {
         match s.seat { .Held { until } => [(until, .Late)], .Free | .Sold => [] }
     }
 
@@ -78,7 +78,7 @@ impl no.Machine<Event, Job, Law> for Order {
             (.Free, _) => [.Leave, .Refused, .Late],
             (.Held { .. }, .Unasked) => [.Hold, .Refused],
             (.Held { .. }, _) => [.Hold],
-            (.Sold, _) => [.Paid { receipt: no.any }, .Refused, .Late],
+            (.Sold, _) => [.Paid { receipt: machine.any }, .Refused, .Late],
         }
     }
 
@@ -93,8 +93,8 @@ impl no.Machine<Event, Job, Law> for Order {
         }
     }
 
-    fn saved() -> Option<no.Saved> {
-        .Some(no.Saved {
+    fn saved() -> Option<machine.Saved> {
+        .Some(machine.Saved {
             table: "orders",
             states: [
                 r#"{"seat":{"_tag":"Free"},"charge":{"_tag":"Unasked"}}"#,

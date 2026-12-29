@@ -11,18 +11,18 @@ layer Ahead(ms: i64): std.sys.Clock needs { std.sys.Clock } {
 
 fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
 
-fn buy(orders: no.Proved<order.Order, order.Event, order.Job, order.Law>, who: str, many: i64) needs { no.Rows, std.sys.Clock, std.sys.Stdio } fails { no.Down, no.Missing, no.Unknown, no.TooLong, std.sys.IoError } {
+fn buy(orders: machine.Proved<order.Order, order.Event, order.Job, order.Law>, who: str, many: i64) needs { machine.Rows, std.sys.Clock, std.sys.Stdio } fails { machine.Down, machine.Missing, machine.Unknown, machine.TooLong, std.sys.IoError } {
     for i in 0..many {
         let id = "$who$i"
         let _ = orders.create(id)?
         let _ = orders.send(id, .Hold)?
         say("held $id")?
-        let _ = orders.send(id, .Pay { ask: no.Id.new("ask-$id")? })?
+        let _ = orders.send(id, .Pay { ask: machine.Id.new("ask-$id")? })?
         say("paying $id")?
     }
 }
 
-fn work(orders: no.Proved<order.Order, order.Event, order.Job, order.Law>) needs { no.Rows, no.Outside, std.sys.Clock, std.sys.Stdio } fails { no.Down, no.Undone } {
+fn work(orders: machine.Proved<order.Order, order.Event, order.Job, order.Law>) needs { machine.Rows, machine.Outside, std.sys.Clock, std.sys.Stdio } fails { machine.Down, machine.Undone } {
     orders.tick() { id, job =>
         match job {
             .Ask { ask } => try { say("asked $id ${ask.text()}")?; .Came { e: .Paid { receipt: ask } } } catch { std.sys.IoError { .. } => .Undone { why: "nobody listens" } },
@@ -34,25 +34,25 @@ fn work(orders: no.Proved<order.Order, order.Event, order.Job, order.Law>) needs
 fn sorry(why: str) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.eprintln("shop: $why"); 1 }
 
 fn main() -> u8 {
-    provide { std.sys.Host, no.Outsiders } {
+    provide { std.sys.Host, machine.Outsiders } {
         let a = std.os.args()
         if a.len() < 2 { std.sys.Stdio.eprintln("shop start | buy FILE WHO MANY | work FILE AHEAD"); return 2 }
         try {
             let from = std.sys.Clock.now()
-            let orders = no.prove<order.Order, order.Event, order.Job, order.Law>()?
+            let orders = machine.prove<order.Order, order.Event, order.Job, order.Law>()?
             if a[0] == "start" { say("proved in ${(std.sys.Clock.now() - from) / 1_000} us")?; return 0 }
             let ahead = if a[0] == "work" && a.len() > 2 { std.text.parse_i64(a[2]) ?? 0 } else { 0 }
-            provide { sql.sqlite.Open(a[1], .{ busy_ms: 20_000 }), no.sql.Tables(["orders"]), Ahead(ahead) } {
+            provide { sql.sqlite.Open(a[1], .{ busy_ms: 20_000 }), machine.sql.Tables(["orders"]), Ahead(ahead) } {
                 if a[0] == "buy" { buy(orders, a[2], std.text.parse_i64(a[3]) ?? 0)? } else { work(orders)? }
             }
             0
         } catch {
-            no.Wrong { why } => sorry(why),
-            no.Down { why } => sorry(why),
-            no.Undone { why } => sorry(why),
-            no.Missing { .. } => sorry("no such row"),
-            no.Unknown { .. } => sorry("a row that was never proved"),
-            no.TooLong { .. } => sorry("too long an id"),
+            machine.Wrong { why } => sorry(why),
+            machine.Down { why } => sorry(why),
+            machine.Undone { why } => sorry(why),
+            machine.Missing { .. } => sorry("no such row"),
+            machine.Unknown { .. } => sorry("a row that was never proved"),
+            machine.TooLong { .. } => sorry("too long an id"),
             std.sys.IoError { .. } => sorry("nobody listens"),
             _ => sorry("no database"),
         }

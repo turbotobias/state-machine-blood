@@ -1,5 +1,5 @@
 /// The proof: every event in every state there is, every law, and nothing left unsaid.
-namespace no
+namespace machine
 
 /// The ids and the turns it is tried with: as many as a state and an event hold together, or it is refused.
 priv const TRIED: u64 = 4
@@ -195,7 +195,7 @@ pub fn prove<
         }
     }
     let spec = verify.spec<Proving<S, E, J, L>, Option<Node<S>>, u64>(Proving<S, E, J, L> { events, laws, starts })
-    let found = spec.try_explore(.{ name: "no", max_states: .Some(100_000) })
+    let found = spec.try_explore(.{ name: "machine", max_states: .Some(100_000) })
     match found.verdict {
         .Proved { .. } => {},
         .Violated { id, witness: .Trace { steps, .. }, .. } => {

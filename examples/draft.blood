@@ -2,10 +2,10 @@
 namespace draft
 @derive(Copy, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag", deny_unknown_fields)
-pub enum Draft { Empty, Saved { last: no.Turn } }
+pub enum Draft { Empty, Saved { last: machine.Turn } }
 @derive(Copy, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag", deny_unknown_fields)
-pub enum Event { Wrote { turn: no.Turn }, Clear }
+pub enum Event { Wrote { turn: machine.Turn }, Clear }
 @derive(Copy, Eq, std.Show, std.Json)
 @std.Json(tag: "_tag", deny_unknown_fields)
 pub enum Job { Keep }
@@ -15,9 +15,9 @@ pub enum Law {
     TheNewestStays,
 }
 
-impl no.Machine<Event, Job, Law> for Draft {
+impl machine.Machine<Event, Job, Law> for Draft {
     fn start() -> Self { .Empty }
-    fn on(s: Self, e: Event, _now: no.Now, mut jobs: Vec<Job>) -> Self {
+    fn on(s: Self, e: Event, _now: machine.Now, mut jobs: Vec<Job>) -> Self {
         match (s, e) {
             (.Empty, .Wrote { turn }) => { jobs.push(.Keep); .Saved { last: turn } },
             (.Saved { last }, .Wrote { turn }) if turn.newer(last) => { jobs.push(.Keep); .Saved { last: turn } },
@@ -26,7 +26,7 @@ impl no.Machine<Event, Job, Law> for Draft {
         }
     }
     fn ignores(s: Self) -> Vec<Event> {
-        match s { .Empty => [.Clear], .Saved { .. } => [.Wrote { turn: no.Turn.new(0) }] }
+        match s { .Empty => [.Clear], .Saved { .. } => [.Wrote { turn: machine.Turn.new(0) }] }
     }
 
     fn breaks(law: Law, from: Self, _e: Event, to: Self, _jobs: Vec<Job>) -> bool {

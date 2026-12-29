@@ -1,7 +1,7 @@
 Package {
-    name: "no.sql",
+    name: "machine.sql",
     deps: [
-        Dep { name: "no", source: .Path { path: "../no" } },
+        Dep { name: "machine", source: .Path { path: "../machine" } },
         Dep { name: "sql", source: .Blood, caps: [.Clock] },
         Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] },
         Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] },

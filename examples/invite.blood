@@ -1,0 +1,49 @@
+/// An invitation: it runs out after a week, and nobody gets in late.
+namespace invite
+@derive(Copy, std.Show, std.Draw, std.Json)
+@std.Json(tag: "_tag", deny_unknown_fields)
+pub enum Invite { New, Sent { until: machine.Due }, Accepted, Expired }
+@derive(Copy, std.Show, std.Draw, std.Json)
+@std.Json(tag: "_tag", deny_unknown_fields)
+pub enum Event { Send, Accept, Late }
+@derive(Copy, Eq, std.Show, std.Json)
+@std.Json(tag: "_tag", deny_unknown_fields)
+pub enum Job { Mail, Welcome }
+@derive(Copy, std.Show, std.Draw)
+pub enum Law { NobodyGetsInLate, OnlyGuestsAreWelcomed }
+
+impl machine.Machine<Event, Job, Law> for Invite {
+    fn start() -> Self { .New }
+    /// What it is after `e`. What is to be done about it goes into `jobs`.
+    fn on(s: Self, e: Event, now: machine.Now, mut jobs: Vec<Job>) -> Self {
+        match (s, e) {
+            (.New, .Send) => { jobs.push(.Mail); .Sent { until: now.plus(7 * 86_400_000) } },
+            (.Sent { .. }, .Accept) => { jobs.push(.Welcome); .Accepted },
+            (.Sent { .. }, .Late) => .Expired,
+            _ => s,
+        }
+    }
+    /// The times it waits for, and the event that comes at each.
+    fn due(s: Self) -> Vec<(machine.Due, Event)> { match s { .Sent { until } => [(until, .Late)], _ => [] } }
+    /// Every state says which events do nothing there. One too many or too few is refused.
+    fn ignores(s: Self) -> Vec<Event> {
+        match s { .New => [.Accept, .Late], .Sent { .. } => [.Send], .Accepted | .Expired => [.Send, .Accept, .Late] }
+    }
+    /// Where it may stay for good.
+    fn ends(s: Self) -> bool { s is .Accepted | .Expired }
+    /// The laws, each by what would break it.
+    fn breaks(law: Law, from: Self, _e: Event, to: Self, jobs: Vec<Job>) -> bool {
+        match law {
+            .NobodyGetsInLate => from is .Expired && to is .Accepted,
+            .OnlyGuestsAreWelcomed => !(to is .Accepted) && jobs.contains(.Welcome),
+        }
+    }
+    /// Only for one that is saved: its table, and one of every kind of state and job ever written there.
+    fn saved() -> Option<machine.Saved> {
+        .Some(machine.Saved {
+            table: "invites",
+            states: [r#"{"_tag":"New"}"#, r#"{"_tag":"Sent","until":0}"#, r#"{"_tag":"Accepted"}"#, r#"{"_tag":"Expired"}"#],
+            jobs: [r#"{"_tag":"Mail"}"#, r#"{"_tag":"Welcome"}"#],
+        })
+    }
+}

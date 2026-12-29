@@ -1,4 +1,4 @@
-namespace no.sql
+namespace machine.sql
 
 @derive(Copy, std.Show)
 priv enum Id2 { X, Y }
@@ -6,26 +6,26 @@ priv enum Id2 { X, Y }
 priv enum Call { Read { id: Id2 }, Save { id: Id2, was: Option<i64>, due: bool, jobs: bool }, Late, Take { later: bool }, Done { second: bool } }
 
 /// What the store says to each of these, in order.
-priv fn play(calls: Vec<Call>) -> str needs { no.Rows } {
+priv fn play(calls: Vec<Call>) -> str needs { machine.Rows } {
     let out = ""
     for call in calls {
         let said = try {
             match call {
-                .Read { id } => "${no.Rows.read("m", "$id")?}",
-                .Save { id, was, due, jobs } => "${no.Rows.save("m", "$id",
+                .Read { id } => "${machine.Rows.read("m", "$id")?}",
+                .Save { id, was, due, jobs } => "${machine.Rows.save("m", "$id",
                     was, "it's ${out.len()} \"$id\" ü",
                     if due { .Some(match id { .X => 9, .Y => 3 }) } else { .None },
                     if jobs { ["one", "two $id"] } else { [] })?}",
-                .Late => "${no.Rows.late("m", 9)?} ${no.Rows.late("other", 9)?}",
-                .Take { later } => "${no.Rows.take("m", if later { 60 } else { 0 }, 60)?} ${no.Rows.take("other", 60, 90)?}",
-                .Done { second } => { no.Rows.done("m", if second { 2 } else { 1 })?; no.Rows.done("other", 3)?; "" },
+                .Late => "${machine.Rows.late("m", 9)?} ${machine.Rows.late("other", 9)?}",
+                .Take { later } => "${machine.Rows.take("m", if later { 60 } else { 0 }, 60)?} ${machine.Rows.take("other", 60, 90)?}",
+                .Done { second } => { machine.Rows.done("m", if second { 2 } else { 1 })?; machine.Rows.done("other", 3)?; "" },
             }
-        } catch { no.Down { why } => "down: $why" }
+        } catch { machine.Down { why } => "down: $why" }
         out.push("$said\n")
     }
     out
 }
-priv fn in_memory(calls: Vec<Call>) -> str { provide { no.InMemory } { play(calls) } }
+priv fn in_memory(calls: Vec<Call>) -> str { provide { machine.InMemory } { play(calls) } }
 
 priv struct Dice { at: u64 }
 priv fn Dice.pick(mut d: Dice, n: u64) -> u64 { d.at = (d.at * 48_271) % 2_147_483_647; (d.at / 1_000) % n }
@@ -64,15 +64,15 @@ test "what is on the disk is there for the next program" {
     let path = dir.join("rows.db")?
     provide { sql.sqlite.Open(path, .{}), Tables(["m"]) } {
         sql.exec_script("pragma synchronous = off")?
-        assert no.Rows.save("m", "x", .None, "first", .Some(5), ["a job"])?
+        assert machine.Rows.save("m", "x", .None, "first", .Some(5), ["a job"])?
         assert sql.query_one<Level>("pragma synchronous", [])?.synchronous == 2
         assert sql.query_one<Drive>("pragma fullfsync", [])?.fullfsync == 1
     }
     provide { sql.sqlite.Open(path, .{}), Tables(["m"]) } {
-        assert no.Rows.read("m", "x")? == .Some(no.Row { revision: 0, text: "first" })
-        assert no.Rows.late("m", 5)? == ["x"]
-        assert no.Rows.take("m", 0, 60)?.is_some()
-        assert no.Rows.take("m", 59, 119)?.is_none()
+        assert machine.Rows.read("m", "x")? == .Some(machine.Row { revision: 0, text: "first" })
+        assert machine.Rows.late("m", 5)? == ["x"]
+        assert machine.Rows.take("m", 0, 60)?.is_some()
+        assert machine.Rows.take("m", 59, 119)?.is_none()
     }
     }
 }

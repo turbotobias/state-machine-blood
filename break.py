@@ -22,7 +22,7 @@ IN_A_MACHINE = [
 ('order','A LAW THAT CATCHES NOTHING',[R('.HeldWhileTheBankHasIt => from.charge is .Asked { .. } && to.seat is .Free','.HeldWhileTheBankHasIt => from.charge is .Asked { .. } && from.seat is .Free')]),
 ('order','a second payment kept, and nobody told',[R('            (_, .Taken { receipt }, .Paid { receipt: second }) if second != receipt => { jobs.push(.GiveBack { receipt: second }); s },\n','')]),
 ('order','a law with no end',[R('    NoMoneyIsForgotten,\n}','    NoMoneyIsForgotten,\n    Counts { n: u64 },\n}'),R('            .NoMoneyIsForgotten =>','            .Counts { .. } => false,\n            .NoMoneyIsForgotten =>')]),
-('order','an event that every state ignores',[R('Refused, Late }','Refused, Late, Unheard }'),R('[.Leave, .Refused, .Late]','[.Leave, .Refused, .Late, .Unheard]'),R('[.Hold, .Refused]','[.Hold, .Refused, .Unheard]'),R('=> [.Hold],','=> [.Hold, .Unheard],'),R('[.Paid { receipt: no.any }, .Refused, .Late]','[.Paid { receipt: no.any }, .Refused, .Late, .Unheard]')]),
+('order','an event that every state ignores',[R('Refused, Late }','Refused, Late, Unheard }'),R('[.Leave, .Refused, .Late]','[.Leave, .Refused, .Late, .Unheard]'),R('[.Hold, .Refused]','[.Hold, .Refused, .Unheard]'),R('=> [.Hold],','=> [.Hold, .Unheard],'),R('[.Paid { receipt: machine.any }, .Refused, .Late]','[.Paid { receipt: machine.any }, .Refused, .Late, .Unheard]')]),
 ('order','a state that opens as another',[R('pub charge: Charge }','pub charge: Charge, @std.Json(omit_empty) pub mark: Option<bool> = .Some(true) }'),R('.Hold) => Order {','.Hold) => Order { mark: .None,')]),
 ('order','a job that opens as another',[R('Say { why: Why }','Say { why: Why, @std.Json(omit_empty) mark: Option<bool> = .Some(true) }'),R('.Say { why: .NoSeat }','.Say { why: .NoSeat, mark: .None }')]),
 ('order','a job forgotten',[R('                jobs.push(.Ask { ask })\n','')]),
@@ -30,18 +30,18 @@ IN_A_MACHINE = [
 ('order','another job than the one it owes',[R('jobs.push(.Say { why: .NoSeat })','jobs.push(.Say { why: .AlreadyPaid })')]),
 ('order','it comes again at once',[R('(.Held { .. }, .Asked { .. }, .Late) => Order { seat: .Held { until: now.plus(900_000) }, ..s },','(.Held { until }, .Asked { .. }, .Late) => Order { seat: .Held { until }, ..s },')]),
 ('draft','a job forgotten the second time',[R('if turn.newer(last) => { jobs.push(.Keep); ','if turn.newer(last) => { ')]),
-('draft','an older one wins',[R('if turn.newer(last) =>','=>'),R('[.Wrote { turn: no.Turn.new(0) }]','[]')]),
+('draft','an older one wins',[R('if turn.newer(last) =>','=>'),R('[.Wrote { turn: machine.Turn.new(0) }]','[]')]),
 ('draft','an event forgotten in one state',[R('(.Saved { .. }, .Clear) => .Empty,','')]),
 ('order','UNPROVED: made by hand',None),('order','UNPROVED: a state put in',None),
 ]
 HAND = {
-'UNPROVED: made by hand': 'let p = no.Proved<order.Order, order.Event, order.Job, order.Law> { kinds: std.Set.new<str>(), moves: "", table: .None }',
-'UNPROVED: a state put in': 'let h = no.Held<order.Order> { at: std.Default.default() }'}
+'UNPROVED: made by hand': 'let p = machine.Proved<order.Order, order.Event, order.Job, order.Law> { kinds: std.Set.new<str>(), moves: "", table: .None }',
+'UNPROVED: a state put in': 'let h = machine.Held<order.Order> { at: std.Default.default() }'}
 TIC = r'''/// Two times that wake each other, so that it never gets to what it was told.
 namespace tictoc
 @derive(Copy, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag")
-pub enum Clocked { Tic { until: no.Due }, Toc { until: no.Due }, Off }
+pub enum Clocked { Tic { until: machine.Due }, Toc { until: machine.Due }, Off }
 @derive(Copy, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag")
 pub enum Event { Start, Tic, Toc, Stop }
@@ -50,9 +50,9 @@ pub enum Event { Start, Tic, Toc, Stop }
 pub enum Job { Nothing }
 @derive(Copy, std.Show, std.Draw)
 pub enum Law { StopStops }
-impl no.Machine<Event, Job, Law> for Clocked {
+impl machine.Machine<Event, Job, Law> for Clocked {
     fn start() -> Self { .Off }
-    fn on(s: Self, e: Event, now: no.Now, mut _jobs: Vec<Job>) -> Self {
+    fn on(s: Self, e: Event, now: machine.Now, mut _jobs: Vec<Job>) -> Self {
         match (s, e) {
             (.Off, .Start) => .Tic { until: now.plus(5) },
             (.Tic { until }, .Tic) => .Toc { until },
@@ -61,31 +61,31 @@ impl no.Machine<Event, Job, Law> for Clocked {
             _ => s,
         }
     }
-    fn due(s: Self) -> Vec<(no.Due, Event)> { match s { .Tic { until } => [(until, .Tic)], .Toc { until } => [(until, .Toc)], .Off => [] } }
+    fn due(s: Self) -> Vec<(machine.Due, Event)> { match s { .Tic { until } => [(until, .Tic)], .Toc { until } => [(until, .Toc)], .Off => [] } }
     fn ignores(s: Self) -> Vec<Event> { match s { .Off => [.Tic, .Toc, .Stop], .Tic { .. } => [.Toc, .Start], .Toc { .. } => [.Tic, .Start] } }
     fn breaks(law: Law, _from: Self, e: Event, to: Self, _jobs: Vec<Job>) -> bool { match law { .StopStops => e is .Stop && !(to is .Off) } }
 }
-test "tic toc" { let _ = no.check<Clocked, Event, Job, Law>() }
+test "tic toc" { let _ = machine.check<Clocked, Event, Job, Law>() }
 '''
 # Wrong only when all five ids differ. The proof has four, so it has to say that this is too many.
 FIVE = r'''/// Five ids at once: wrong only when all five differ, which four ids can not show.
 namespace five
 @derive(Copy, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag", deny_unknown_fields)
-pub enum Five { None, All { a: no.Id, b: no.Id, c: no.Id, d: no.Id } }
+pub enum Five { None, All { a: machine.Id, b: machine.Id, c: machine.Id, d: machine.Id } }
 @derive(Copy, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag", deny_unknown_fields)
-pub enum Event { Set { a: no.Id, b: no.Id, c: no.Id, d: no.Id }, Fifth { e: no.Id }, Clear }
+pub enum Event { Set { a: machine.Id, b: machine.Id, c: machine.Id, d: machine.Id }, Fifth { e: machine.Id }, Clear }
 @derive(Copy, Eq, std.Show, std.Json)
 pub enum Job { Nothing }
 @derive(Copy, std.Show, std.Draw)
 pub enum Law { OnlyItsOwnClears }
-fn apart(a: no.Id, b: no.Id, c: no.Id, d: no.Id, e: no.Id) -> bool {
+fn apart(a: machine.Id, b: machine.Id, c: machine.Id, d: machine.Id, e: machine.Id) -> bool {
     a != b && a != c && a != d && a != e && b != c && b != d && b != e && c != d && c != e && d != e
 }
-impl no.Machine<Event, Job, Law> for Five {
+impl machine.Machine<Event, Job, Law> for Five {
     fn start() -> Self { .None }
-    fn on(s: Self, e: Event, _now: no.Now, mut _jobs: Vec<Job>) -> Self {
+    fn on(s: Self, e: Event, _now: machine.Now, mut _jobs: Vec<Job>) -> Self {
         match (s, e) {
             (.None, .Set { a, b, c, d }) => .All { a, b, c, d },
             (.All { a, .. }, .Fifth { e }) if e == a => .None,
@@ -95,13 +95,13 @@ impl no.Machine<Event, Job, Law> for Five {
         }
     }
     fn ignores(s: Self) -> Vec<Event> {
-        match s { .None => [.Fifth { e: no.any }, .Clear], .All { .. } => [.Set { a: no.any, b: no.any, c: no.any, d: no.any }, .Fifth { e: no.any }] }
+        match s { .None => [.Fifth { e: machine.any }, .Clear], .All { .. } => [.Set { a: machine.any, b: machine.any, c: machine.any, d: machine.any }, .Fifth { e: machine.any }] }
     }
     fn breaks(_law: Law, from: Self, e: Event, to: Self, _jobs: Vec<Job>) -> bool {
         from is .All { a, .. } && e is .Fifth { e: other } && other != a && to is .None
     }
 }
-test "five ids" { let _ = no.check<Five, Event, Job, Law>() }
+test "five ids" { let _ = machine.check<Five, Event, Job, Law>() }
 '''
 # Each has to be refused for its own reason, and not because the change itself is broken.
 WHY = {
@@ -117,8 +117,8 @@ WHY = {
 WHY |= {
 'a job forgotten': '+Held @due Unasked on Pay #1 -> Held @due Asked #1', 'a job about another id': 'Asked #2 again + Ask #1',
 'another job than the one it owes': '+Free Unasked on Pay #1 -> Free Unasked + Say AlreadyPaid', 'a job forgotten the second time': '+Saved ~1 on Wrote ~2 -> Saved ~2'}
-S, M = 'no/saved.blood', 'no/memory.blood'
-T = ['no.two tell it something, and either dies anywhere', 'no.two tell it the same', 'no.one tells it something while another does the jobs', 'no.two do the jobs', 'order.a hold runs out by itself', 'order.one that cannot be opened stops nothing else, and is told', 'order.it is saved, and does what it owes', 'no.sql.the tables say what the rows in memory say, whatever is asked in whatever order']
+S, M = 'machine/saved.blood', 'machine/memory.blood'
+T = ['machine.two tell it something, and either dies anywhere', 'machine.two tell it the same', 'machine.one tells it something while another does the jobs', 'machine.two do the jobs', 'order.a hold runs out by itself', 'order.one that cannot be opened stops nothing else, and is told', 'order.it is saved, and does what it owes', 'machine.sql.the tables say what the rows in memory say, whatever is asked in whatever order']
 IN_SAVING = [
 ('the revision is not looked at',M,'if row.revision == revision =>','if row.revision >= 0 && revision >= 0 =>',[0]),
 ('somebody else was first, and nobody notices',S,'        if same || Rows.save(m.place(), id, .Some(row.revision), text, m.due(held), [std.json.encode(j) for j in jobs])? { return (move held).at }','        let _ = Rows.save(m.place(), id, .Some(row.revision), text, m.due(held), [std.json.encode(j) for j in jobs])?\n        return (move held).at',[0]),
