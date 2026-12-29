@@ -28,6 +28,7 @@ IN_A_MACHINE = [
 ('order','a job forgotten',[R('                jobs.push(.Ask { ask })\n','')]),
 ('order','a job about another id',[R('jobs.push(.Ask { ask: next })','jobs.push(.Ask { ask })')]),
 ('order','another job than the one it owes',[R('jobs.push(.Say { why: .NoSeat })','jobs.push(.Say { why: .AlreadyPaid })')]),
+('order','it comes again at once',[R('(.Held { .. }, .Asked { .. }, .Late) => Order { seat: .Held { until: now.plus(900_000) }, ..s },','(.Held { until }, .Asked { .. }, .Late) => Order { seat: .Held { until }, ..s },')]),
 ('draft','a job forgotten the second time',[R('if turn.newer(last) => { jobs.push(.Keep); ','if turn.newer(last) => { ')]),
 ('draft','an older one wins',[R('if turn.newer(last) =>','=>'),R('[.Wrote { turn: no.Turn.new(0) }]','[]')]),
 ('draft','an event forgotten in one state',[R('(.Saved { .. }, .Clear) => .Empty,','')]),
@@ -36,6 +37,36 @@ IN_A_MACHINE = [
 HAND = {
 'UNPROVED: made by hand': 'let p = no.Proved<order.Order, order.Event, order.Job, order.Law> { kinds: std.Set.new<str>(), moves: "", table: .None }',
 'UNPROVED: a state put in': 'let h = no.Held<order.Order> { at: std.Default.default() }'}
+TIC = r'''/// Two times that wake each other, so that it never gets to what it was told.
+namespace tictoc
+@derive(Copy, std.Show, std.Draw, std.Json)
+@std.Json(tag: "_tag")
+pub enum Clocked { Tic { until: no.Due }, Toc { until: no.Due }, Off }
+@derive(Copy, std.Show, std.Draw, std.Json)
+@std.Json(tag: "_tag")
+pub enum Event { Start, Tic, Toc, Stop }
+@derive(Copy, Eq, std.Show, std.Json)
+@std.Json(tag: "_tag")
+pub enum Job { Nothing }
+@derive(Copy, std.Show, std.Draw)
+pub enum Law { StopStops }
+impl no.Machine<Event, Job, Law> for Clocked {
+    fn start() -> Self { .Off }
+    fn on(s: Self, e: Event, now: no.Now, mut _jobs: Vec<Job>) -> Self {
+        match (s, e) {
+            (.Off, .Start) => .Tic { until: now.plus(5) },
+            (.Tic { until }, .Tic) => .Toc { until },
+            (.Toc { until }, .Toc) => .Tic { until },
+            (.Tic { .. } | .Toc { .. }, .Stop) => .Off,
+            _ => s,
+        }
+    }
+    fn due(s: Self) -> Vec<(no.Due, Event)> { match s { .Tic { until } => [(until, .Tic)], .Toc { until } => [(until, .Toc)], .Off => [] } }
+    fn ignores(s: Self) -> Vec<Event> { match s { .Off => [.Tic, .Toc, .Stop], .Tic { .. } => [.Toc, .Start], .Toc { .. } => [.Tic, .Start] } }
+    fn breaks(law: Law, _from: Self, e: Event, to: Self, _jobs: Vec<Job>) -> bool { match law { .StopStops => e is .Stop && !(to is .Off) } }
+}
+test "tic toc" { let _ = no.check<Clocked, Event, Job, Law>() }
+'''
 # Wrong only when all five ids differ. The proof has four, so it has to say that this is too many.
 FIVE = r'''/// Five ids at once: wrong only when all five differ, which four ids can not show.
 namespace five
@@ -80,7 +111,8 @@ WHY = {
 'a number with no end': 'a state holds a number', 'A LAW THAT CATCHES NOTHING': 'it says nothing', 'a second payment kept, and nobody told': 'it breaks NoMoney',
 'a law with no end': 'a law holds a number', 'an event that every state ignores': 'no state answers', 'a state that opens as another': 'opens as something else',
 'a job that opens as another': 'the job', 'an older one wins': 'it breaks TheNewestStays', 'an event forgotten in one state': 'does not say so', 'made by hand': 'sealed',
-'a state put in': 'sealed', 'more ids at once than it is tried with': 'more ids at once'}
+'a state put in': 'sealed', 'more ids at once than it is tried with': 'more ids at once',
+'it comes again at once': 'comes again at once', 'two times that wake each other': 'comes again at once'}
 # These no rule refuses: they are seen in the list of moves, as one line that is another.
 WHY |= {
 'a job forgotten': '+Held @due Unasked on Pay #1 -> Held @due Asked #1', 'a job about another id': 'Asked #2 again + Ask #1',
@@ -134,6 +166,7 @@ for m, name, change in IN_A_MACHINE:
     if change is None: todo.append((name, lambda d, n=name: by_hand(d, n), ['blood', 'check']))
     else: todo.append((f'{m}: {name}', lambda d, m=m, c=change: put(d, f'examples/{m}.blood', c), ['blood', 'test', f'{m}.{MACHINES[m]}']))
 todo.append(('more ids at once than it is tried with', lambda d: open(d + '/examples/five_tests.blood', 'w').write(FIVE), ['blood', 'test', 'five.five ids']))
+todo.append(('two times that wake each other', lambda d: open(d + '/examples/tictoc_tests.blood', 'w').write(TIC), ['blood', 'test', 'tictoc.tic toc']))
 for name, f, a, z, tests in IN_SAVING:
     todo.append((name, lambda d, f=f, a=a, z=z: put(d, f, [(a, z)]), ['blood', 'test', T[tests[0]]]))
 words = sys.argv[1:]

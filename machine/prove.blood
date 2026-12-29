@@ -111,9 +111,13 @@ priv fn Proving.right<S: Machine<E, J, L> + std.Clone + std.Show + std.Json, E: 
     m: Proving<S, E, J, L>, at: S,
 ) fails { Wrong } {
     if !comes_back(at) { fail wrong("${at} is saved as ${std.json.encode(at)}, which opens as something else") }
-    for (d, e) in Machine.due<S>(at) {
-        for (d2, e2) in Machine.due<S>(Machine.on(at, e, Now { ms: d.ms }, mut [])) {
-            if d2.ms <= d.ms && std.text.show(e) == std.text.show(e2) { fail wrong("${at}: when its time comes it comes again at once, for ever") }
+    // It is `now`, and stays so: whatever has come by then is told, one after the other, and has to come to an end.
+    for (now, _) in Machine.due<S>(at) {
+        let (been, s) = (std.Set.new<str>(), at.clone())
+        while first_due<S, E, J, L>(s) is .Some((d, e)) && d.ms <= now.ms {
+            if been.contains(std.json.encode(s)) { fail wrong("${at}: when its time comes it comes again at once, for ever") }
+            been.insert(std.json.encode(s))
+            s = Machine.on(s, e, Now { ms: now.ms }, mut [])
         }
     }
     let all = moves_from<S, E, J, L>(m.events, at)
