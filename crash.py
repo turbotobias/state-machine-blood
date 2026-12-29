@@ -1,29 +1,33 @@
 """Programs that buy and work on one file, killed at random. Then: is everything that was said true?
 
     blood build shop -o shop/shop && python3 crash.py shop/shop /tmp/rows.db 20
+
+Several programs, such as one in each language, are named with a comma between them. After the seconds come the number to
+draw from, and how many times longer each lives, for one that is slow to start.
 """
 import subprocess,random,time,os,signal,sys,json,collections
-B,D=sys.argv[1],sys.argv[2]; SEC=float(sys.argv[3]); random.seed(int(sys.argv[4]) if len(sys.argv)>4 else 1)
+B,D=sys.argv[1].split(','),sys.argv[2]; SEC=float(sys.argv[3]); random.seed(int(sys.argv[4]) if len(sys.argv)>4 else 1)
+SLOW=float(sys.argv[5]) if len(sys.argv)>5 else 1
 for f in (D,D+'-wal',D+'-shm'):
     if os.path.exists(f): os.remove(f)
 out=[];err=[];kills=0;n=0
 def start(args):
     f=open(f'{D}.{len(out)}.out','w+'); e=open(f'{D}.{len(out)}.err','w+'); out.append(f);err.append(e)
-    return subprocess.Popen([B,*args],stdout=f,stderr=e)
-subprocess.run([B,'work',D],check=True)
+    return subprocess.Popen([random.choice(B),*args],stdout=f,stderr=e)
+for b in B: subprocess.run([b,'work',D],check=True)
 live={}
 end=time.time()+SEC
 while time.time()<end:
     while len(live)<5:
         n+=1; kind='work' if len([1 for k in live.values() if k=='work'])<2 else 'buy'
         p=start(['work',D] if kind=='work' else ['buy',D,f'w{n}-','400']); live[p]=kind
-    time.sleep(random.uniform(.005,.08))
+    time.sleep(random.uniform(.005,.08)*SLOW)
     p=random.choice(list(live))
     if p.poll() is None and random.random()<.7: p.send_signal(signal.SIGKILL); p.wait(); kills+=1; del live[p]
     for q in list(live):
         if q.poll() is not None: del live[q]
 for p in live: p.kill(); p.wait()
-last=[subprocess.run([B,'work',D,str(a)],capture_output=True,text=True) for a in (120_000,240_000)]
+last=[subprocess.run([B[0],'work',D,str(a)],capture_output=True,text=True) for a in (120_000,240_000)]
 said=collections.Counter(); held=set(); paying=set(); asked=collections.Counter()
 for f in out:
     f.seek(0)
