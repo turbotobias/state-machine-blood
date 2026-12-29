@@ -30,13 +30,16 @@ priv fn words(shown: str) -> Vec<str> {
     [word.clone() for word in text.split(" ") if word != ""]
 }
 priv fn is_held(word: str) -> bool { word.starts_with("#") || word.starts_with("~") }
-/// The same for two that differ only in which ids and turns they hold: ids by where they come first, turns by rank.
+/// The same for two that differ only in which ids and turns they hold: ids by which comes first, turns by which is older.
 priv fn kind(shown: str) -> str {
     let all = words(shown)
+    let ids: Vec<str> = []
+    for w in all { if w.starts_with("#") && !ids.contains(w) { ids.push(w.clone()) } }
     let turns = [std.text.parse_i64(w[1..w.len()]) ?? 0 for w in all if w.starts_with("~")]
     turns.sort()
+    turns.dedup()
     std.text.join([
-        if w.starts_with("~") { "~${turns.index_of(std.text.parse_i64(w[1..w.len()]) ?? 0) ?? 0}" } else if is_held(w) { "#${all.index_of(w) ?? 0}" } else { w.clone() }
+        if w.starts_with("#") { "#${(ids.index_of(w) ?? 0) + 1}" } else if w.starts_with("~") { "~${(turns.index_of(std.text.parse_i64(w[1..w.len()]) ?? 0) ?? 0) + 1}" } else { w.clone() }
         for w in all
     ], " ")
 }
@@ -211,10 +214,10 @@ pub fn prove<
     for one in all {
         for job in one.jobs { if past.is_some() && !owed.contains(kind(std.text.show(job))) { fail wrong("it can owe ${std.json.encode(job)}, ${NOT_THERE}") } }
         if one.nothing { continue }
-        let (from, e, to) = (std.text.show(one.from), std.text.show(one.e), std.text.show(one.to))
-        heard.insert(kind(e))
-        let line = "${short(from)} on ${case_of(e)} -> ${short(to)}"
-        if from != to && !moves.contains(line) { moves.push(line.clone()) }
+        heard.insert(kind(std.text.show(one.e)))
+        let jobs = [" + ${job}" for job in one.jobs]
+        let line = short("${one.from} on ${one.e} -> ${one.to}${std.text.join(jobs, "")}")
+        if !moves.contains(line) { moves.push(line.clone()) }
     }
     for e in spec.model.events { if !heard.contains(kind(std.text.show(e))) { fail wrong("no state answers ${e}") } }
     for s in states { for c in cases_in(std.text.show(s)) { if !cases.contains(c) { fail wrong("nothing leads to ${c}") } } }
@@ -240,8 +243,23 @@ pub fn check<
 
 /// `Sending.Posting` and `What.File` of `Sending.Posting { ask: #a, what: What.File }`.
 priv fn cases_in(shown: str) -> Vec<str> { [word.clone() for word in words(shown) if word.contains(".")] }
-/// `Posting File` of the same.
-priv fn short(shown: str) -> str { std.text.join([case_of(c) for c in cases_in(shown)], " ") }
+/// `Posting #1 File` of the same: without the names of types and fields, but for a field that is true.
+priv fn short(shown: str) -> str {
+    let all = words(kind(shown))
+    let out: Vec<str> = []
+    let field = ""
+    for i in 0..all.len() {
+        let w = all[i]
+        // A field without a name is called 0, 1, 2.
+        if w.ends_with(":") { field = if w.byte(0) < 58 { "" } else { w[0..w.len() - 1] }; continue }
+        let type_name = i + 1 < all.len() && (all[i + 1] == "{" || all[i + 1] == "(") && w != "+"
+        if w.contains(".") { out.push(case_of(w)) }
+        else if w == "true" && field != "" { out.push(field.clone()) }
+        else if w != "{" && w != "}" && w != "," && !type_name && !(w == "false" && field != "") { out.push(w.clone()) }
+        field = ""
+    }
+    std.text.join(out, " ")
+}
 /// `Posting` of the same.
 priv fn case_of(shown: str) -> str { shown.split(" ")[0].split(".")[1].clone() }
 /// Said without the names of types: a failed check shows 200 letters.

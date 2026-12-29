@@ -63,7 +63,8 @@ pub fn Now.plus(now: Now, ms: i64) -> Due { Due { ms: now.ms + ms } }
 
 /// A machine that was proved, and only that one runs. `prove` alone makes it.
 pub struct Proved<S, E, J, L> { priv kinds: std.Set<str>, priv moves: str, priv table: Option<str> }
-/// Every move there is. Keep it in the test, so that a change to one is seen.
+/// Every move there is and the jobs it owes, such as `Held Asked #1 on Paid #2 -> Sold Taken #2 + Thank #2`. Keep it in
+/// the test, one on each line, so that a change to one is seen.
 pub fn Proved.moves<S, E, J, L>(m: Proved<S, E, J, L>) -> view str { m.moves }
 
 /// One that runs. Only its events change it.

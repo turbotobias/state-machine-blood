@@ -25,6 +25,10 @@ IN_A_MACHINE = [
 ('order','an event that every state ignores',[R('Refused, Late }','Refused, Late, Unheard }'),R('[.Leave, .Refused, .Late]','[.Leave, .Refused, .Late, .Unheard]'),R('[.Hold, .Refused]','[.Hold, .Refused, .Unheard]'),R('=> [.Hold],','=> [.Hold, .Unheard],'),R('[.Paid { receipt: no.any }, .Refused, .Late]','[.Paid { receipt: no.any }, .Refused, .Late, .Unheard]')]),
 ('order','a state that opens as another',[R('pub charge: Charge }','pub charge: Charge, @std.Json(omit_empty) pub mark: Option<bool> = .Some(true) }'),R('.Hold) => Order {','.Hold) => Order { mark: .None,')]),
 ('order','a job that opens as another',[R('Say { why: Why }','Say { why: Why, @std.Json(omit_empty) mark: Option<bool> = .Some(true) }'),R('.Say { why: .NoSeat }','.Say { why: .NoSeat, mark: .None }')]),
+('order','a job forgotten',[R('                jobs.push(.Ask { ask })\n','')]),
+('order','a job about another id',[R('jobs.push(.Ask { ask: next })','jobs.push(.Ask { ask })')]),
+('order','another job than the one it owes',[R('jobs.push(.Say { why: .NoSeat })','jobs.push(.Say { why: .AlreadyPaid })')]),
+('draft','a job forgotten the second time',[R('if turn.newer(last) => { jobs.push(.Keep); ','if turn.newer(last) => { ')]),
 ('draft','an older one wins',[R('if turn.newer(last) =>','=>'),R('[.Wrote { turn: no.Turn.new(0) }]','[]')]),
 ('draft','an event forgotten in one state',[R('(.Saved { .. }, .Clear) => .Empty,','')]),
 ('order','UNPROVED: made by hand',None),('order','UNPROVED: a state put in',None),
@@ -77,6 +81,10 @@ WHY = {
 'a law with no end': 'a law holds a number', 'an event that every state ignores': 'no state answers', 'a state that opens as another': 'opens as something else',
 'a job that opens as another': 'the job', 'an older one wins': 'it breaks TheNewestStays', 'an event forgotten in one state': 'does not say so', 'made by hand': 'sealed',
 'a state put in': 'sealed', 'more ids at once than it is tried with': 'more ids at once'}
+# These no rule refuses: they are seen in the list of moves, as one line that is another.
+WHY |= {
+'a job forgotten': '+Held @due Unasked on Pay #1 -> Held @due Asked #1', 'a job about another id': 'Asked #2 again + Ask #1',
+'another job than the one it owes': '+Free Unasked on Pay #1 -> Free Unasked + Say AlreadyPaid', 'a job forgotten the second time': '+Saved ~1 on Wrote ~2 -> Saved ~2'}
 S, M = 'no/saved.blood', 'no/memory.blood'
 T = ['no.two tell it something, and either dies anywhere', 'no.two tell it the same', 'no.one tells it something while another does the jobs', 'no.two do the jobs', 'order.a hold runs out by itself', 'order.one that cannot be opened stops nothing else, and is told', 'order.it is saved, and does what it owes', 'no.sql.the tables say what the rows in memory say, whatever is asked in whatever order']
 IN_SAVING = [
@@ -104,7 +112,7 @@ def run(name, change, cmd):
     change(d)
     r = subprocess.run(cmd, cwd=d, capture_output=True, text=True); said = r.stdout + r.stderr
     lines = [l.strip() for l in said.split('\n')]
-    keep = [lines[i + 1] or l for i, l in enumerate(lines[:-1]) if 'assert failed' in l] + [l for l in lines if 'rejected' in l]
+    keep = [l for l in lines if l.startswith('+') and ' -> ' in l] + [lines[i + 1] or l for i, l in enumerate(lines[:-1]) if 'assert failed' in l] + [l for l in lines if 'rejected' in l]
     shutil.rmtree(d)
     return name, r.returncode, (keep or [said[-300:]])[0][:300]
 
