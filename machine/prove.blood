@@ -174,7 +174,7 @@ priv fn is_table(name: str) -> bool {
 /// starts, and in a test.
 pub fn prove<
     S: Machine<E, J, L> + std.Clone + std.Show + std.Draw + std.Json,
-    E: std.Clone + std.Show + std.Draw, J: std.Show + std.Draw + std.Json, L: std.Show + std.Draw,
+    E: std.Clone + std.Show + std.Draw, J: std.Clone + std.Show + std.Draw + std.Json, L: std.Show + std.Draw,
 >() -> Proved<S, E, J, L> fails { Wrong } {
     let .Some(events) = every<E>(5_000) else { fail wrong("an event ${ENDLESS}") }
     let .Some(states) = every<S>(100_000) else { fail wrong("a state ${ENDLESS}") }
@@ -228,10 +228,15 @@ pub fn prove<
     for e in spec.model.events { if !heard.contains(kind(std.text.show(e))) { fail wrong("no state answers ${e}") } }
     for s in states { for c in cases_in(std.text.show(s)) { if !cases.contains(c) { fail wrong("nothing leads to ${c}") } } }
     for job in jobs { for c in cases_in(std.text.show(job)) { if !asked.contains(c) { fail wrong("nothing asks for ${c}") } } }
-    // Some single mistake has to break it: another state than the one it goes to, or the jobs of another move.
+    // Some single mistake has to break it: another state than the one it goes to, the jobs of another move, or one forgotten.
+    let owed: Vec<Vec<J>> = []
+    for one in all {
+        owed.push(one.jobs.clone())
+        for gone in 0..one.jobs.len() { owed.push([one.jobs[i].clone() for i in 0..one.jobs.len() if i != gone]) }
+    }
     for law in spec.model.laws {
         let says = states.any({ to => all.any({ one => Machine.breaks<S>(law, one.from, one.e, to, one.jobs) }) })
-        for one in all { says = says || all.any({ other => Machine.breaks<S>(law, one.from, one.e, one.to, other.jobs) }) }
+        for one in all { says = says || owed.any({ jobs => Machine.breaks<S>(law, one.from, one.e, one.to, jobs) }) }
         if !says { fail wrong("nothing could break ${law}: it says nothing") }
     }
     Proved { kinds, moves: std.text.join(moves, "\n"), table: if past is .Some(p) { .Some(p.table.clone()) } else { .None } }
@@ -240,7 +245,7 @@ pub fn prove<
 /// The same in a test, which says what is wrong.
 pub fn check<
     S: Machine<E, J, L> + std.Clone + std.Show + std.Draw + std.Json,
-    E: std.Clone + std.Show + std.Draw, J: std.Show + std.Draw + std.Json, L: std.Show + std.Draw,
+    E: std.Clone + std.Show + std.Draw, J: std.Clone + std.Show + std.Draw + std.Json, L: std.Show + std.Draw,
 >() -> Proved<S, E, J, L> needs { std.test.Asserts } {
     try { prove<S, E, J, L>()? } catch { Wrong { why } => {
         std.test.fail_msg(why)

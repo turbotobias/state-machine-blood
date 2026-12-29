@@ -6,3 +6,30 @@ test "the newest text is what is kept" {
 Saved ~1 on Clear -> Empty
 Saved ~1 on Wrote ~2 -> Saved ~2 + Keep")
 }
+
+/// It tells at every move, so only a forgotten job breaks its law.
+@derive(Copy, std.Show, std.Draw, std.Json)
+@std.Json(tag: "_tag", deny_unknown_fields)
+enum Lamp { Off, On }
+@derive(Copy, std.Show, std.Draw)
+enum Press { Flip }
+@derive(Copy, std.Show, std.Draw, std.Json)
+@std.Json(tag: "_tag", deny_unknown_fields)
+enum Word { Tell }
+@derive(Copy, std.Show, std.Draw)
+enum Rule { NobodyIsTold }
+impl machine.Machine<Press, Word, Rule> for Lamp {
+    fn start() -> Self { .Off }
+    fn on(s: Self, _e: Press, _now: machine.Now, mut jobs: Vec<Word>) -> Self {
+        jobs.push(.Tell)
+        if s is .On { .Off } else { .On }
+    }
+    fn ignores(_s: Self) -> Vec<Press> { [] }
+    fn breaks(_law: Rule, _from: Self, _e: Press, _to: Self, jobs: Vec<Word>) -> bool { jobs.len() == 0 }
+}
+test "a law may say that something is always told" {
+    let lamp = machine.check<Lamp, Press, Word, Rule>()
+    let moves = lamp.moves().clone()
+    std.test.expect(moves, "Off on Flip -> On + Tell
+On on Flip -> Off + Tell")
+}

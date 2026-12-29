@@ -13,15 +13,15 @@ to. If one is not answered, or a law breaks, it is refused, with the shortest wa
 It needs Blood 0.0.26 or later.
 
 ```bash
-blood pkg add github:turbotobias/state-machine-blood@v0.2.0 --path machine --caps Clock
+blood pkg add github:turbotobias/state-machine-blood@v0.2.1 --path machine --caps Clock
 ```
 
 To save in SQLite, `package.blood` holds these, and then `blood pkg lock`:
 
 ```blood
 deps: [
-    Dep { name: "machine", source: .Git { url: "https://github.com/turbotobias/state-machine-blood.git", tag: "v0.2.0", path: "machine" }, caps: [.Clock] },
-    Dep { name: "machine.sql", source: .Git { url: "https://github.com/turbotobias/state-machine-blood.git", tag: "v0.2.0", path: "sql" }, caps: [.Clock, .Fs, .Stdio] },
+    Dep { name: "machine", source: .Git { url: "https://github.com/turbotobias/state-machine-blood.git", tag: "v0.2.1", path: "machine" }, caps: [.Clock] },
+    Dep { name: "machine.sql", source: .Git { url: "https://github.com/turbotobias/state-machine-blood.git", tag: "v0.2.1", path: "sql" }, caps: [.Clock, .Fs, .Stdio] },
     Dep { name: "sql", source: .Blood, caps: [.Clock] },
     Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] },
 ],
