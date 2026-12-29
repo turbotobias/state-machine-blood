@@ -33,10 +33,9 @@ fn World.late(w: World, table: str, now: i64) -> Vec<str> {
     [id.clone() for (_, id) in all]
 }
 fn World.take(mut w: World, table: str, now: i64, again: i64) -> Option<Owed> {
-    let first: Option<(i64, i64)> = .None
-    for j in w.jobs { if j.table == table && j.at <= now && (first is .None || first is .Some(f) && (j.at, j.n) < f) { first = .Some((j.at, j.n)) } }
-    let .Some((_, n)) = first else { return .None }
-    for j in mut w.jobs { if j.table == table && j.n == n { j.at = again; return .Some(Owed { n, id: j.id.clone(), job: j.job.clone() }) } }
+    let due = [(j.at, j.n) for j in w.jobs if j.table == table && j.at <= now]
+    due.sort()
+    for j in mut w.jobs { if due.len() > 0 && j.n == due[0].1 { j.at = again; return .Some(Owed { n: j.n, id: j.id.clone(), job: j.job.clone() }) } }
     .None
 }
 fn World.done(mut w: World, table: str, n: i64) { w.jobs.retain { j => j.table != table || j.n != n } }

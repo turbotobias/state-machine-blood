@@ -46,7 +46,7 @@ test "the tables say what the rows in memory say, whatever is asked in whatever 
     for _ in 0..120 {
         let calls = [dice.call() for _ in 0..40]
         let wanted = in_memory(calls)
-        let got = provide { sql.sqlite.Memory, Tables(["m", "other"]) } { play(calls) }
+        let got = provide { std.sys.Clock.Test, sql.sqlite.Memory, Tables(["m", "other"]) } { play(calls) }
         assert got == wanted
         for line in wanted.split("\n") { if !seen.contains(line) { seen.push(line.clone()) } }
     }

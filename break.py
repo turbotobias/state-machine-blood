@@ -21,30 +21,79 @@ IN_A_MACHINE = [
 ('order','a number with no end',[R('pub charge: Charge }','pub charge: Charge, pub tries: u64 = 0 }')]),
 ('order','A LAW THAT CATCHES NOTHING',[R('.HeldWhileTheBankHasIt => from.charge is .Asked { .. } && to.seat is .Free','.HeldWhileTheBankHasIt => from.charge is .Asked { .. } && from.seat is .Free')]),
 ('order','a second payment kept, and nobody told',[R('            (_, .Taken { receipt }, .Paid { receipt: second }) if second != receipt => { jobs.push(.GiveBack { receipt: second }); s },\n','')]),
-('draft','an older one wins',[R('if turn.newer(last) =>','=>')]),
+('order','a law with no end',[R('    NoMoneyIsForgotten,\n}','    NoMoneyIsForgotten,\n    Counts { n: u64 },\n}'),R('            .NoMoneyIsForgotten =>','            .Counts { .. } => false,\n            .NoMoneyIsForgotten =>')]),
+('order','an event that every state ignores',[R('Refused, Late }','Refused, Late, Unheard }'),R('[.Leave, .Refused, .Late]','[.Leave, .Refused, .Late, .Unheard]'),R('[.Hold, .Refused]','[.Hold, .Refused, .Unheard]'),R('=> [.Hold],','=> [.Hold, .Unheard],'),R('[.Paid { receipt: no.any }, .Refused, .Late]','[.Paid { receipt: no.any }, .Refused, .Late, .Unheard]')]),
+('order','a state that opens as another',[R('pub charge: Charge }','pub charge: Charge, @std.Json(omit_empty) pub mark: Option<bool> = .Some(true) }'),R('.Hold) => Order {','.Hold) => Order { mark: .None,')]),
+('order','a job that opens as another',[R('Say { why: Why }','Say { why: Why, @std.Json(omit_empty) mark: Option<bool> = .Some(true) }'),R('.Say { why: .NoSeat }','.Say { why: .NoSeat, mark: .None }')]),
+('draft','an older one wins',[R('if turn.newer(last) =>','=>'),R('[.Wrote { turn: no.Turn.new(0) }]','[]')]),
 ('draft','an event forgotten in one state',[R('(.Saved { .. }, .Clear) => .Empty,','')]),
 ('order','UNPROVED: made by hand',None),('order','UNPROVED: a state put in',None),
 ]
 HAND = {
 'UNPROVED: made by hand': 'let p = no.Proved<order.Order, order.Event, order.Job, order.Law> { kinds: std.Set.new<str>(), moves: "", table: .None }',
 'UNPROVED: a state put in': 'let h = no.Held<order.Order> { at: std.Default.default() }'}
+# Wrong only when all five ids differ. The proof has four, so it has to say that this is too many.
+FIVE = r'''/// Five ids at once: wrong only when all five differ, which four ids can not show.
+namespace five
+@derive(Copy, std.Show, std.Draw, std.Json)
+@std.Json(tag: "_tag", deny_unknown_fields)
+pub enum Five { None, All { a: no.Id, b: no.Id, c: no.Id, d: no.Id } }
+@derive(Copy, std.Show, std.Draw, std.Json)
+@std.Json(tag: "_tag", deny_unknown_fields)
+pub enum Event { Set { a: no.Id, b: no.Id, c: no.Id, d: no.Id }, Fifth { e: no.Id }, Clear }
+@derive(Copy, Eq, std.Show, std.Json)
+pub enum Job { Nothing }
+@derive(Copy, std.Show, std.Draw)
+pub enum Law { OnlyItsOwnClears }
+fn apart(a: no.Id, b: no.Id, c: no.Id, d: no.Id, e: no.Id) -> bool {
+    a != b && a != c && a != d && a != e && b != c && b != d && b != e && c != d && c != e && d != e
+}
+impl no.Machine<Event, Job, Law> for Five {
+    fn start() -> Self { .None }
+    fn on(s: Self, e: Event, _now: no.Now, mut _jobs: Vec<Job>) -> Self {
+        match (s, e) {
+            (.None, .Set { a, b, c, d }) => .All { a, b, c, d },
+            (.All { a, .. }, .Fifth { e }) if e == a => .None,
+            (.All { a, b, c, d }, .Fifth { e }) if apart(a, b, c, d, e) => .None,
+            (.All { .. }, .Clear) => .None,
+            _ => s,
+        }
+    }
+    fn ignores(s: Self) -> Vec<Event> {
+        match s { .None => [.Fifth { e: no.any }, .Clear], .All { .. } => [.Set { a: no.any, b: no.any, c: no.any, d: no.any }, .Fifth { e: no.any }] }
+    }
+    fn breaks(_law: Law, from: Self, e: Event, to: Self, _jobs: Vec<Job>) -> bool {
+        from is .All { a, .. } && e is .Fifth { e: other } && other != a && to is .None
+    }
+}
+test "five ids" { let _ = no.check<Five, Event, Job, Law>() }
+'''
+# Each has to be refused for its own reason, and not because the change itself is broken.
+WHY = {
+'a kind of state not in saved': 'it can be saved as', 'a kind of job not in saved': 'it can owe', 'a field renamed': 'does not open any more',
+'a job renamed that may be owed': 'may still be owed', 'a table with a name for SQL': 'a table is named', 'hold runs out while the bank has it': 'it breaks HeldWhile',
+'paid, and the seat forgotten': 'it breaks PaidAndSold', 'given back without giving': 'it breaks GivenBack', 'a number in an event': 'an event holds a number',
+'a number with no end': 'a state holds a number', 'A LAW THAT CATCHES NOTHING': 'it says nothing', 'a second payment kept, and nobody told': 'it breaks NoMoney',
+'a law with no end': 'a law holds a number', 'an event that every state ignores': 'no state answers', 'a state that opens as another': 'opens as something else',
+'a job that opens as another': 'the job', 'an older one wins': 'it breaks TheNewestStays', 'an event forgotten in one state': 'does not say so', 'made by hand': 'sealed',
+'a state put in': 'sealed', 'more ids at once than it is tried with': 'more ids at once'}
 S, M = 'no/saved.blood', 'no/memory.blood'
 T = ['no.two tell it something, and either dies anywhere', 'no.two tell it the same', 'no.one tells it something while another does the jobs', 'no.two do the jobs', 'order.a hold runs out by itself', 'order.one that cannot be opened stops nothing else, and is told', 'order.it is saved, and does what it owes', 'no.sql.the tables say what the rows in memory say, whatever is asked in whatever order']
 IN_SAVING = [
 ('the revision is not looked at',M,'if row.revision == revision =>','if row.revision >= 0 && revision >= 0 =>',[0]),
-('somebody else was first, and nobody notices',S,'[std.json.encode(j) for j in jobs])? { return held.at.clone() }','[std.json.encode(j) for j in jobs])? { return held.at.clone() }\n        return held.at.clone()',[0]),
+('somebody else was first, and nobody notices',S,'        if same || Rows.save(m.place(), id, .Some(row.revision), text, m.due(held), [std.json.encode(j) for j in jobs])? { return (move held).at }','        let _ = Rows.save(m.place(), id, .Some(row.revision), text, m.due(held), [std.json.encode(j) for j in jobs])?\n        return (move held).at',[0]),
 ('the jobs are not kept with the row',S,'m.due(held), [std.json.encode(j) for j in jobs])?','m.due(held), [])?',[2]),
-('done before it is done',S,'        match work(owed.id, job) {','        Rows.done(m.place(), owed.n)?\n        match work(owed.id, job) {',[2]),
-('done before its answer is saved',S,'            .Came { e } => try { let _','            .Came { e } => try { Rows.done(m.place(), owed.n)?; let _',[2]),
-('a job is never marked done',S,'        Rows.done(m.place(), owed.n)?\n    }','    }',[2]),
+('done before it is done',S,'        let left: Option<str> = try {','        Rows.done(m.place(), owed.n)?\n        let left: Option<str> = try {',[2]),
+('done before its answer is saved',S,'.Came { e } => { let _','.Came { e } => { Rows.done(m.place(), owed.n)?; let _',[2]),
+('a job is never marked done',S,' else { Rows.done(m.place(), owed.n)? }','',[2]),
 ('the deadline is not saved',S,'text, m.due(held), [std','text, .None, [std',[4]),
 ('a bad row stops the others',S,'Unknown { text } => undone.push("$id is $text: nothing that this machine can be"), _ => ? }','_ => ? }',[5]),
-('a state that was never proved is opened',S,'    if !m.kinds.contains(kind(std.text.show(at), true)) { fail Unknown { text: text.clone() } }\n','',[5]),
+('a state that was never proved is opened',S,'    if !m.kinds.contains(kind(std.text.show(at))) { fail Unknown { text: text.clone() } }\n','',[5]),
 ('a second one replaces the first',M,'(.None, .None) =>','(_, .None) =>',[6]),
-('SQL: the revision is not looked at','sql/tables.blood','where id = ?1 and revision = ?4','where id = ?1 and ?4 >= 0',[7]),
-('SQL: a deadline a moment late','sql/tables.blood','where due <= ?1','where due < ?1',[7]),
-('SQL: a job is not put off','sql/tables.blood','set at = ?1 where','set at = ?1 - ?1 where',[7]),
-('SQL: the jobs of a row that was not saved','sql/tables.blood','        if rows == 1 {','        if rows >= 0 {',[7]),
+('SQL: the revision is not looked at','sql/tables.blood','where id = $id and revision = $revision','where id = $id and $revision >= 0',[7]),
+('SQL: a deadline a moment late','sql/tables.blood','where due <= $now','where due < $now',[7]),
+('SQL: a job is not put off','sql/tables.blood','set at = $again where','set at = $again - $again where',[7]),
+('SQL: the jobs of a row that was not saved','sql/tables.blood','        if saved { for','        if saved || !saved { for',[7]),
 ]
 
 
@@ -54,7 +103,8 @@ def run(name, change, cmd):
     if os.path.isdir(HERE + '/.blood/pkgs'): shutil.copytree(HERE + '/.blood/pkgs', d + '/.blood/pkgs', symlinks=True)
     change(d)
     r = subprocess.run(cmd, cwd=d, capture_output=True, text=True); said = r.stdout + r.stderr
-    keep = [l.strip() for l in said.split('\n') if ' != ""' in l or 'rejected' in l or 'assert failed' in l or 'first diff' in l]
+    lines = [l.strip() for l in said.split('\n')]
+    keep = [lines[i + 1] or l for i, l in enumerate(lines[:-1]) if 'assert failed' in l] + [l for l in lines if 'rejected' in l]
     shutil.rmtree(d)
     return name, r.returncode, (keep or [said[-300:]])[0][:300]
 
@@ -75,6 +125,7 @@ todo = []
 for m, name, change in IN_A_MACHINE:
     if change is None: todo.append((name, lambda d, n=name: by_hand(d, n), ['blood', 'check']))
     else: todo.append((f'{m}: {name}', lambda d, m=m, c=change: put(d, f'examples/{m}.blood', c), ['blood', 'test', f'{m}.{MACHINES[m]}']))
+todo.append(('more ids at once than it is tried with', lambda d: open(d + '/examples/five_tests.blood', 'w').write(FIVE), ['blood', 'test', 'five.five ids']))
 for name, f, a, z, tests in IN_SAVING:
     todo.append((name, lambda d, f=f, a=a, z=z: put(d, f, [(a, z)]), ['blood', 'test', T[tests[0]]]))
 words = sys.argv[1:]
@@ -87,7 +138,8 @@ with tempfile.TemporaryDirectory() as TMP, ThreadPoolExecutor(5) as ex:
     print(f'{len(whole)} unbroken pass')
     missed = 0
     for name, rc, why in ex.map(lambda t: run(*t), todo):
-        missed += rc == 0
-        print(('caught      ' if rc else 'NOT CAUGHT  ') + name + ('\n            ' + why if rc else ''), flush=True)
+        right = rc and WHY.get(name.split(': ')[-1], '') in why
+        missed += not right
+        print(('caught      ' if right else 'NOT CAUGHT  ') + name + ('\n            ' + why if rc else ''), flush=True)
 print(f'{len(todo) - missed} of {len(todo)} caught')
 sys.exit(missed > 0)

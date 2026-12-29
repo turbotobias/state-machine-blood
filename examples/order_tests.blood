@@ -2,7 +2,7 @@ namespace order
 test "nobody pays for nothing, and nobody sits for free" {
     let order = no.check<Order, Event, Job, Law>()
     let moves = order.moves().clone()
-    std.test.expect(moves, "Free Unasked\n  Held Unasked on Hold\nHeld Unasked\n  Free Unasked on Leave\n  Free Unasked on Late\n  Held Asked on Pay\nHeld Asked\n  Held Unasked on Refused\n  Held Asked on Pay\n  Sold Taken on Paid\nSold Taken\n  Free Unasked on Leave\n")
+    std.test.expect(moves, "Free Unasked on Hold -> Held Unasked\nHeld Unasked on Leave -> Free Unasked\nHeld Unasked on Late -> Free Unasked\nHeld Unasked on Pay -> Held Asked\nHeld Asked on Refused -> Held Unasked\nHeld Asked on Pay -> Held Asked\nHeld Asked on Paid -> Sold Taken\nSold Taken on Leave -> Free Unasked")
 }
 /// The bank says yes to everything, and `asked` keeps what it was asked.
 priv fn bank(orders: no.Proved<Order, Event, Job, Law>, mut asked: Vec<str>) needs { no.Rows, no.Outside, std.sys.Clock } fails { no.Down, no.Undone } {
