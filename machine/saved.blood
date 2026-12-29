@@ -69,7 +69,7 @@ priv fn Proved.turn<S: Machine<E, J, L> + std.Show + std.Json, E, J: std.Json, L
     for _ in 0..TRIES {
         let .Some(row) = Rows.read(m.place(), id)? else { fail Missing { id: id.clone() } }
         let held = m.open(row.text)?
-        let jobs = m.run(mut held, e)
+        let jobs = m.run(mut held, clock_ms(), e)
         let text = held.text()
         let same = text == row.text && jobs.len() == 0
         if same || Rows.save(m.place(), id, .Some(row.revision), text, m.due(held), [std.json.encode(j) for j in jobs])? { return (move held).at }

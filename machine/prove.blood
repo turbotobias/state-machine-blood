@@ -19,8 +19,8 @@ impl std.Show for Id {
 priv fn is_plain(b: u8) -> bool { (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 95 || b == 92 }
 impl std.Draw for Turn { fn draw(mut t: std.Tape) -> Self { Turn { n: t.pick(TRIED).to_i64() + 1 } } }
 impl std.Show for Turn { fn show(x: Self, mut s: str) { s.push("~${x.n}") } }
-/// Nothing can look at a time, so one stands for all.
-impl std.Draw for Due { fn draw(mut _t: std.Tape) -> Self { Due { ms: 0 } } }
+/// Nothing can look at a time, so one stands for all, and another shows whether it was put off.
+impl std.Draw for Due { fn draw(mut t: std.Tape) -> Self { Due { ms: t.pick(2).to_i64() } } }
 impl std.Show for Due { fn show(_x: Self, mut s: str) { s.push("@due") } }
 
 /// What is shown, word by word: an id and a turn are words of their own.
@@ -64,17 +64,32 @@ priv fn every<T: std.Draw>(most: u64) -> Option<Vec<T>> {
     }
 }
 
+/// An event, and the same one with other times in it.
+priv struct Timed<E> { e: E, later: E }
+/// Each once, whatever its times.
+priv fn once<T: std.Clone + std.Show>(all: Vec<T>) -> Vec<Timed<T>> {
+    let out: Vec<Timed<T>> = []
+    let at: Map<str, u64> = Map.new()
+    for one in all {
+        let shown = std.text.show(one)
+        if at.lookup(shown) is .Some(i) { out[i].later = one.clone(); continue }
+        let _ = at.put(shown, out.len())
+        out.push(Timed { e: one.clone(), later: one.clone() })
+    }
+    out
+}
+
 /// One event in one state, and what comes of it: the last two in words.
 priv struct Move<S, E, J> { from: S, e: E, to: S, jobs: Vec<J>, nothing: bool, on: Vec<str>, then: str }
-priv fn moves_from<S: Machine<E, J, L> + std.Clone + std.Show + std.Json, E: std.Clone + std.Show, J: std.Show, L>(events: Vec<E>, from: S) -> Vec<Move<S, E, J>> {
+priv fn moves_from<S: Machine<E, J, L> + std.Clone + std.Show + std.Json, E: std.Clone + std.Show, J: std.Show, L>(events: Vec<Timed<E>>, from: S) -> Vec<Move<S, E, J>> {
     let text = std.json.encode(from)
     let all: Vec<Move<S, E, J>> = []
-    for e in events {
+    for Timed { e, later } in events {
         let jobs: Vec<J> = []
         let to = Machine.on(from, e, Now { ms: 0 }, mut jobs)
-        // A minute later: what only moves a time is not nothing.
-        let later = Machine.on(from, e, Now { ms: 60_000 }, mut [])
-        all.push(Move { nothing: jobs.len() == 0 && std.json.encode(later) == text, on: words(std.text.show(e)), then: "${to} ${jobs}", from: from.clone(), e: e.clone(), to, jobs })
+        // A minute later, and with other times in it: what only moves a time is not nothing.
+        let still = [e.clone(), later.clone()].all({ one => std.json.encode(Machine.on(from, one, Now { ms: 60_000 }, mut [])) == text })
+        all.push(Move { nothing: jobs.len() == 0 && still, on: words(std.text.show(e)), then: "${to} ${jobs}", from: from.clone(), e: e.clone(), to, jobs })
     }
     all
 }
@@ -86,12 +101,12 @@ impl<S> std.Hash for Node<S> { fn hash(v: Self) -> u64 { std.Hash.hash(v.key) } 
 priv fn node<S: std.Show>(move at: S) -> Option<Node<S>> { .Some(Node { key: kind(std.text.show(at).replace("~", "=")), at }) }
 
 /// What is searched: every event in every state, from the start and from all that was ever saved. Before that it is none.
-priv struct Proving<S, E, J, L> { events: Vec<E>, laws: Vec<L>, starts: Vec<str> }
+priv struct Proving<S, E, J, L> { events: Vec<Timed<E>>, laws: Vec<L>, starts: Vec<str> }
 impl<S: Machine<E, J, L> + std.Clone + std.Show + std.Json, E: std.Clone + std.Show, J: std.Show + std.Json, L: std.Show> verify.Model<Option<Node<S>>, u64> for Proving<S, E, J, L> {
     fn init(_m: Self, mut out: Vec<Option<Node<S>>>) { out.push(.None) }
     fn actions(m: Self, s: Option<Node<S>>, mut out: Vec<u64>) { for i in 0..if s is .None { m.starts.len() } else { m.events.len() } { out.push(i) } }
     fn step(m: Self, s: Option<Node<S>>, a: u64) -> Option<Option<Node<S>>> {
-        let to = if s is .Some(from) { Machine.on(from.at, m.events[a], Now { ms: 0 }, mut []) } else { opened<S>(m.starts[a])? }
+        let to = if s is .Some(from) { Machine.on(from.at, m.events[a].e, Now { ms: 0 }, mut []) } else { opened<S>(m.starts[a])? }
         .Some(node(to))
     }
     fn check(m: Self, s: Option<Node<S>>, mut broken: Vec<verify.FailureId>) {
@@ -143,9 +158,13 @@ priv fn Proving.right<S: Machine<E, J, L> + std.Clone + std.Show + std.Json, E: 
 }
 
 /// Whether an id in the event makes no difference to what it does.
-priv fn Move.same_for_any<S, E, J>(one: Move<S, E, J>, all: Vec<Move<S, E, J>>) -> bool {
+priv fn Move.same_for_any<S: std.Show, E, J>(one: Move<S, E, J>, all: Vec<Move<S, E, J>>) -> bool {
     for i in 0..one.on.len() {
         if !is_held(one.on[i]) { continue }
+        // Beside the oldest or the newest there is, no older or no newer one was tried.
+        let beside = [one.on[k].clone() for k in 0..one.on.len() if k != i]
+        beside.append_move(words(std.text.show(one.from)))
+        if one.on[i].starts_with("~") && (beside.contains("~1") || beside.contains("~${TRIED}")) { continue }
         let others = [k for k in 0..all.len() if differs_at(one.on, all[k].on, i)]
         if others.len() > 0 && !others.any({ k => all[k].then != one.then }) { return true }
     }
@@ -195,12 +214,12 @@ pub fn prove<
             owed.insert(kind(std.text.show(job)))
         }
     }
-    let spec = verify.spec<Proving<S, E, J, L>, Option<Node<S>>, u64>(Proving<S, E, J, L> { events, laws, starts })
+    let spec = verify.spec<Proving<S, E, J, L>, Option<Node<S>>, u64>(Proving<S, E, J, L> { events: once(events), laws, starts })
     let found = spec.try_explore(.{ name: "machine", max_states: .Some(100_000) })
     match found.verdict {
         .Proved { .. } => {},
         .Violated { id, witness: .Trace { steps, .. }, .. } => {
-            let way = [std.text.show(spec.model.events[i]) for i in steps[1..steps.len()]]
+            let way = [std.text.show(spec.model.events[i].e) for i in steps[1..steps.len()]]
             fail wrong(if way.len() == 0 { id.op.clone() } else { "${id.op}, after ${std.text.join(way, "; ")}" })
         },
         _ => fail wrong("a state ${ENDLESS}"),
@@ -225,7 +244,8 @@ pub fn prove<
         let line = short("${one.from} on ${one.e} -> ${one.to}${std.text.join(owes, "")}")
         if !moves.contains(line) { moves.push(line.clone()) }
     }
-    for e in spec.model.events { if !heard.contains(kind(std.text.show(e))) { fail wrong("no state answers ${e}") } }
+    for Timed { e, .. } in spec.model.events { if !heard.contains(kind(std.text.show(e))) { fail wrong("no state answers ${e}") } }
+    let states = [s.e.clone() for s in once(states)]
     for s in states { for c in cases_in(std.text.show(s)) { if !cases.contains(c) { fail wrong("nothing leads to ${c}") } } }
     for job in jobs { for c in cases_in(std.text.show(job)) { if !asked.contains(c) { fail wrong("nothing asks for ${c}") } } }
     // Some single mistake has to break it: another state than the one it goes to, the jobs of another move, or one forgotten.

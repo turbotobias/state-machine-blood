@@ -72,10 +72,18 @@ pub struct Held<S> { priv at: S }
 pub fn Held.state<S>(h: Held<S>) -> view S { h.at }
 
 pub fn Proved.hold<S: Machine<E, J, L>, E, J, L>(_m: Proved<S, E, J, L>) -> Held<S> { Held { at: Machine.start<S>() } }
+/// One step, for whoever keeps it himself: what it is then, the jobs to do, and when to ask again.
+pub struct Then<S, J> { pub state: S, pub jobs: Vec<J>, pub due: Option<i64> }
+/// All whose time has come by `now` (ms since 1970), in order, and then `e`.
+pub fn Proved.next<S: Machine<E, J, L> + std.Show + std.Clone, E, J, L>(m: Proved<S, E, J, L>, from: S, now: i64, e: Option<E>) -> Then<S, J> {
+    let h = Held { at: from.clone() }
+    let jobs = m.run(mut h, now, e)
+    Then { due: m.due(h), state: h.at.clone(), jobs }
+}
 /// All whose time has come, in order, and then `e`. Gives the jobs to do.
-pub fn Proved.hear<S: Machine<E, J, L> + std.Show, E: std.Clone, J, L>(m: Proved<S, E, J, L>, mut h: Held<S>, e: E) -> Vec<J> needs { std.sys.Clock } { m.run(mut h, .Some(e.clone())) }
+pub fn Proved.hear<S: Machine<E, J, L> + std.Show, E: std.Clone, J, L>(m: Proved<S, E, J, L>, mut h: Held<S>, e: E) -> Vec<J> needs { std.sys.Clock } { m.run(mut h, clock_ms(), .Some(e.clone())) }
 /// All whose time has come, in order. Gives the jobs to do. Call it at `due`.
-pub fn Proved.wake<S: Machine<E, J, L> + std.Show, E, J, L>(m: Proved<S, E, J, L>, mut h: Held<S>) -> Vec<J> needs { std.sys.Clock } { m.run(mut h, .None) }
+pub fn Proved.wake<S: Machine<E, J, L> + std.Show, E, J, L>(m: Proved<S, E, J, L>, mut h: Held<S>) -> Vec<J> needs { std.sys.Clock } { m.run(mut h, clock_ms(), .None) }
 /// When to call `wake`, in ms since 1970.
 pub fn Proved.due<S: Machine<E, J, L>, E, J, L>(_m: Proved<S, E, J, L>, h: Held<S>) -> Option<i64> { if first_due<S, E, J, L>(h.at) is .Some((d, _)) { .Some(d.ms) } else { .None } }
 
@@ -86,8 +94,9 @@ priv fn first_due<S: Machine<E, J, L>, E, J, L>(at: S) -> Option<(Due, E)> {
     all.reverse()
     try { .Some(all.pop()?) } catch { std.NotFound { .. } => .None }
 }
-fn Proved.run<S: Machine<E, J, L> + std.Show, E, J, L>(m: Proved<S, E, J, L>, mut h: Held<S>, e: Option<E>) -> Vec<J> needs { std.sys.Clock } {
-    let now = Now { ms: std.sys.Clock.wall().ns / 1_000_000 }
+fn clock_ms() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
+fn Proved.run<S: Machine<E, J, L> + std.Show, E, J, L>(m: Proved<S, E, J, L>, mut h: Held<S>, ms: i64, e: Option<E>) -> Vec<J> {
+    let now = Now { ms }
     let jobs: Vec<J> = []
     while first_due<S, E, J, L>(h.at) is .Some((d, late)) && d.ms <= now.ms { m.step(mut h, late, now, mut jobs) }
     if e is .Some(one) { m.step(mut h, one, now, mut jobs) }

@@ -33,3 +33,37 @@ test "a law may say that something is always told" {
     std.test.expect(moves, "Off on Flip -> On + Tell
 On on Flip -> Off + Tell")
 }
+
+/// All it is told is until when.
+@derive(Copy, std.Show, std.Draw, std.Json)
+@std.Json(tag: "_tag", deny_unknown_fields)
+enum Alive { Off, On { until: machine.Due } }
+@derive(Copy, std.Show, std.Draw)
+enum Pulse { Heard { until: machine.Due }, Late }
+@derive(Copy, std.Show, std.Draw)
+enum Still { LateIsOff }
+impl machine.Machine<Pulse, Word, Still> for Alive {
+    fn start() -> Self { .Off }
+    fn on(_s: Self, e: Pulse, _now: machine.Now, mut jobs: Vec<Word>) -> Self {
+        if e is .Heard { until } { .On { until } } else { jobs.push(.Tell); .Off }
+    }
+    fn due(s: Self) -> Vec<(machine.Due, Pulse)> { if s is .On { until } { [(until, .Late)] } else { [] } }
+    fn ignores(_s: Self) -> Vec<Pulse> { [] }
+    fn breaks(_law: Still, _from: Self, e: Pulse, to: Self, _jobs: Vec<Word>) -> bool { e is .Late && to is .On { .. } }
+}
+test "a time may come from outside, and only that may change" {
+    let alive = machine.check<Alive, Pulse, Word, Still>()
+    let moves = alive.moves().clone()
+    std.test.expect(moves, "Off on Late -> Off + Tell
+Off on Heard @due -> On @due
+On @due on Late -> Off + Tell
+On @due on Heard @due -> On @due")
+}
+test "one step, for whoever keeps it himself" {
+    let alive = machine.check<Alive, Pulse, Word, Still>()
+    let on = alive.next(.Off, 1_000, .Some(.Heard { until: machine.Due.at(5_000) }))
+    assert on.due == .Some(5_000) && on.jobs.len() == 0
+    assert alive.next(on.state, 4_999, .None).state is .On { .. }
+    let off = alive.next(on.state, 5_000, .None)
+    assert off.state is .Off && off.jobs.len() == 1 && off.due is .None
+}
