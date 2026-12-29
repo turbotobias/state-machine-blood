@@ -19,10 +19,10 @@ pub struct Order { pub seat: Seat, pub charge: Charge }
 @derive(Copy, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag", deny_unknown_fields)
 pub enum Event { Hold, Leave, Pay { ask: machine.Id }, Paid { receipt: machine.Id }, Refused, Late }
-@derive(Copy, Eq, std.Show, std.Json)
+@derive(Copy, Eq, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag", deny_unknown_fields)
 pub enum Job { Ask { ask: machine.Id }, GiveBack { receipt: machine.Id }, Say { why: Why } }
-@derive(Copy, Eq, std.Show, std.Json)
+@derive(Copy, Eq, std.Show, std.Draw, std.Json)
 pub enum Why { AlreadyTaken, AlreadyPaid, OnItsWay, NoSeat }
 
 @derive(Copy, std.Show, std.Draw)

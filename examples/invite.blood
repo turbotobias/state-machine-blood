@@ -6,7 +6,7 @@ pub enum Invite { New, Sent { until: machine.Due }, Accepted, Expired }
 @derive(Copy, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag", deny_unknown_fields)
 pub enum Event { Send, Accept, Late }
-@derive(Copy, Eq, std.Show, std.Json)
+@derive(Copy, Eq, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag", deny_unknown_fields)
 pub enum Job { Mail, Welcome }
 @derive(Copy, std.Show, std.Draw)

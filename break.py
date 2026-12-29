@@ -11,6 +11,7 @@ MACHINES = {'order': 'nobody pays for nothing, and nobody sits for free', 'draft
 IN_A_MACHINE = [
 ('order','a kind of state not in saved',[R('                r#"{"seat":{"_tag":"Sold"},"charge":{"_tag":"Taken","receipt":"a"}}"#,\n','')]),
 ('order','a kind of job not in saved',[R('                r#"{"_tag":"GiveBack","receipt":"a"}"#,\n','')]),
+('order','a job that nothing asks for',[R('OnItsWay, NoSeat }','OnItsWay, NoSeat, Never }')]),
 ('order','a field renamed','again>twice'),
 ('order','a job renamed that may be owed','GiveBack>PayBack'),
 ('order','a table with a name for SQL',[R('table: "orders"','table: "orders; drop table x"')]),
@@ -45,7 +46,7 @@ pub enum Clocked { Tic { until: machine.Due }, Toc { until: machine.Due }, Off }
 @derive(Copy, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag")
 pub enum Event { Start, Tic, Toc, Stop }
-@derive(Copy, Eq, std.Show, std.Json)
+@derive(Copy, Eq, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag")
 pub enum Job { Nothing }
 @derive(Copy, std.Show, std.Draw)
@@ -76,7 +77,7 @@ pub enum Five { None, All { a: machine.Id, b: machine.Id, c: machine.Id, d: mach
 @derive(Copy, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag", deny_unknown_fields)
 pub enum Event { Set { a: machine.Id, b: machine.Id, c: machine.Id, d: machine.Id }, Fifth { e: machine.Id }, Clear }
-@derive(Copy, Eq, std.Show, std.Json)
+@derive(Copy, Eq, std.Show, std.Draw, std.Json)
 pub enum Job { Nothing }
 @derive(Copy, std.Show, std.Draw)
 pub enum Law { OnlyItsOwnClears }
@@ -116,7 +117,7 @@ WHY = {
 # These no rule refuses: they are seen in the list of moves, as one line that is another.
 WHY |= {
 'a job forgotten': '+Held @due Unasked on Pay #1 -> Held @due Asked #1', 'a job about another id': 'Asked #2 again + Ask #1',
-'another job than the one it owes': '+Free Unasked on Pay #1 -> Free Unasked + Say AlreadyPaid', 'a job forgotten the second time': '+Saved ~1 on Wrote ~2 -> Saved ~2'}
+'another job than the one it owes': 'nothing asks for NoSeat', 'a job that nothing asks for': 'nothing asks for Never', 'a job forgotten the second time': '+Saved ~1 on Wrote ~2 -> Saved ~2'}
 S, M = 'machine/saved.blood', 'machine/memory.blood'
 T = ['machine.two tell it something, and either dies anywhere', 'machine.two tell it the same', 'machine.one tells it something while another does the jobs', 'machine.two do the jobs', 'order.a hold runs out by itself', 'order.one that cannot be opened stops nothing else, and is told', 'order.it is saved, and does what it owes', 'machine.sql.the tables say what the rows in memory say, whatever is asked in whatever order']
 IN_SAVING = [

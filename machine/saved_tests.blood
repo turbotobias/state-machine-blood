@@ -9,7 +9,7 @@ priv struct Pair { a: Side, b: Side }
 @derive(Copy, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag")
 priv enum Told { A, B, DidA, DidB }
-@derive(Copy, Eq, std.Hash, std.Show, std.Json)
+@derive(Copy, Eq, std.Hash, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag")
 priv enum Todo { DoA, DoB }
 @derive(Copy, std.Show, std.Draw)

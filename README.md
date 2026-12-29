@@ -13,15 +13,15 @@ to. If one is not answered, or a law breaks, it is refused, with the shortest wa
 It needs Blood 0.0.26 or later.
 
 ```bash
-blood pkg add github:turbotobias/state-machine-blood@v0.1.0 --path machine --caps Clock
+blood pkg add github:turbotobias/state-machine-blood@v0.2.0 --path machine --caps Clock
 ```
 
 To save in SQLite, `package.blood` holds these, and then `blood pkg lock`:
 
 ```blood
 deps: [
-    Dep { name: "machine", source: .Git { url: "https://github.com/turbotobias/state-machine-blood.git", tag: "v0.1.0", path: "machine" }, caps: [.Clock] },
-    Dep { name: "machine.sql", source: .Git { url: "https://github.com/turbotobias/state-machine-blood.git", tag: "v0.1.0", path: "sql" }, caps: [.Clock, .Fs, .Stdio] },
+    Dep { name: "machine", source: .Git { url: "https://github.com/turbotobias/state-machine-blood.git", tag: "v0.2.0", path: "machine" }, caps: [.Clock] },
+    Dep { name: "machine.sql", source: .Git { url: "https://github.com/turbotobias/state-machine-blood.git", tag: "v0.2.0", path: "sql" }, caps: [.Clock, .Fs, .Stdio] },
     Dep { name: "sql", source: .Blood, caps: [.Clock] },
     Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] },
 ],
@@ -39,7 +39,7 @@ pub enum Invite { New, Sent { until: machine.Due }, Accepted, Expired }
 @derive(Copy, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag", deny_unknown_fields)
 pub enum Event { Send, Accept, Late }
-@derive(Copy, Eq, std.Show, std.Json)
+@derive(Copy, Eq, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag", deny_unknown_fields)
 pub enum Job { Mail, Welcome }
 @derive(Copy, std.Show, std.Draw)
@@ -127,6 +127,7 @@ A row and the jobs it owes are saved together or not at all. A job is `.Done`, `
 | An event that a state forgot | It has to be answered, or named in `ignores` |
 | A law that some move breaks | Shown with the move; a law that nothing could break is refused too |
 | A state that nothing leaves, or that nothing leads to | Unless it says that it `ends` there |
+| A job that nothing asks for | |
 | A deadline that never comes, or that comes again for ever | |
 | An id in an event that nobody compares | A late answer to an old question would pass for the new one |
 | A number or a text without end | Name what it can be; an id, a turn and a time have types of their own |

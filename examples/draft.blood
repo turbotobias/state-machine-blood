@@ -6,7 +6,7 @@ pub enum Draft { Empty, Saved { last: machine.Turn } }
 @derive(Copy, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag", deny_unknown_fields)
 pub enum Event { Wrote { turn: machine.Turn }, Clear }
-@derive(Copy, Eq, std.Show, std.Json)
+@derive(Copy, Eq, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag", deny_unknown_fields)
 pub enum Job { Keep }
 @derive(Copy, std.Show, std.Draw)

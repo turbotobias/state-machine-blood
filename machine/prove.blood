@@ -174,10 +174,11 @@ priv fn is_table(name: str) -> bool {
 /// starts, and in a test.
 pub fn prove<
     S: Machine<E, J, L> + std.Clone + std.Show + std.Draw + std.Json,
-    E: std.Clone + std.Show + std.Draw, J: std.Show + std.Json, L: std.Show + std.Draw,
+    E: std.Clone + std.Show + std.Draw, J: std.Show + std.Draw + std.Json, L: std.Show + std.Draw,
 >() -> Proved<S, E, J, L> fails { Wrong } {
     let .Some(events) = every<E>(5_000) else { fail wrong("an event ${ENDLESS}") }
     let .Some(states) = every<S>(100_000) else { fail wrong("a state ${ENDLESS}") }
+    let .Some(jobs) = every<J>(5_000) else { fail wrong("a job ${ENDLESS}") }
     let .Some(laws) = every<L>(1_000) else { fail wrong("a law ${ENDLESS}") }
     let past = Machine.saved<S>()
     let starts: Vec<str> = [std.json.encode(Machine.start<S>())]
@@ -204,7 +205,7 @@ pub fn prove<
         },
         _ => fail wrong("a state ${ENDLESS}"),
     }
-    let (kinds, cases, heard) = (std.Set.new<str>(), std.Set.new<str>(), std.Set.new<str>())
+    let (kinds, cases, heard, asked) = (std.Set.new<str>(), std.Set.new<str>(), std.Set.new<str>(), std.Set.new<str>())
     let moves: Vec<str> = []
     let all: Vec<Move<S, E, J>> = []
     for i in 0..found.space.states_len() {
@@ -219,12 +220,14 @@ pub fn prove<
         for job in one.jobs { if past.is_some() && !owed.contains(kind(std.text.show(job))) { fail wrong("it can owe ${std.json.encode(job)}, ${NOT_THERE}") } }
         if one.nothing { continue }
         heard.insert(kind(std.text.show(one.e)))
-        let jobs = [" + ${job}" for job in one.jobs]
-        let line = short("${one.from} on ${one.e} -> ${one.to}${std.text.join(jobs, "")}")
+        for job in one.jobs { for c in cases_in(std.text.show(job)) { asked.insert(c.clone()) } }
+        let owes = [" + ${job}" for job in one.jobs]
+        let line = short("${one.from} on ${one.e} -> ${one.to}${std.text.join(owes, "")}")
         if !moves.contains(line) { moves.push(line.clone()) }
     }
     for e in spec.model.events { if !heard.contains(kind(std.text.show(e))) { fail wrong("no state answers ${e}") } }
     for s in states { for c in cases_in(std.text.show(s)) { if !cases.contains(c) { fail wrong("nothing leads to ${c}") } } }
+    for job in jobs { for c in cases_in(std.text.show(job)) { if !asked.contains(c) { fail wrong("nothing asks for ${c}") } } }
     // Some single mistake has to break it: another state than the one it goes to, or the jobs of another move.
     for law in spec.model.laws {
         let says = states.any({ to => all.any({ one => Machine.breaks<S>(law, one.from, one.e, to, one.jobs) }) })
@@ -237,7 +240,7 @@ pub fn prove<
 /// The same in a test, which says what is wrong.
 pub fn check<
     S: Machine<E, J, L> + std.Clone + std.Show + std.Draw + std.Json,
-    E: std.Clone + std.Show + std.Draw, J: std.Show + std.Json, L: std.Show + std.Draw,
+    E: std.Clone + std.Show + std.Draw, J: std.Show + std.Draw + std.Json, L: std.Show + std.Draw,
 >() -> Proved<S, E, J, L> needs { std.test.Asserts } {
     try { prove<S, E, J, L>()? } catch { Wrong { why } => {
         std.test.fail_msg(why)
