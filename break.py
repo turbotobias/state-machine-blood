@@ -119,7 +119,7 @@ WHY |= {
 'a job forgotten': '+Held @due Unasked on Pay #1 -> Held @due Asked #1', 'a job about another id': 'Asked #2 again + Ask #1',
 'another job than the one it owes': 'nothing asks for NoSeat', 'a job that nothing asks for': 'nothing asks for Never', 'a job forgotten the second time': '+Saved ~1 on Wrote ~2 -> Saved ~2'}
 S, M = 'machine/saved.blood', 'machine/memory.blood'
-T = ['machine.two tell it something, and either dies anywhere', 'machine.two tell it the same', 'machine.one tells it something while another does the jobs', 'machine.two do the jobs', 'order.a hold runs out by itself', 'order.one that cannot be opened stops nothing else, and is told', 'order.it is saved, and does what it owes', 'machine.sql.the tables say what the rows in memory say, whatever is asked in whatever order']
+T = ['machine.two tell it something, and either dies anywhere', 'machine.two tell it the same', 'machine.one tells it something while another does the jobs', 'machine.two do the jobs', 'order.a hold runs out by itself', 'order.one that cannot be opened stops nothing else, and is told', 'order.it is saved, and does what it owes', 'machine.sql.the tables say what the rows in memory say, whatever is asked in whatever order', 'draft.a move sees only its own jobs']
 IN_SAVING = [
 ('the revision is not looked at',M,'if row.revision == revision =>','if row.revision >= 0 && revision >= 0 =>',[0]),
 ('somebody else was first, and nobody notices',S,'        if same || Rows.save(m.place(), id, .Some(row.revision), text, m.due(held), [std.json.encode(j) for j in jobs])? { return (move held).at }','        let _ = Rows.save(m.place(), id, .Some(row.revision), text, m.due(held), [std.json.encode(j) for j in jobs])?\n        return (move held).at',[0]),
@@ -131,6 +131,7 @@ IN_SAVING = [
 ('a bad row stops the others',S,'Unknown { text } => undone.push("$id is $text: nothing that this machine can be"), _ => ? }','_ => ? }',[5]),
 ('a state that was never proved is opened',S,'    if !m.kinds.contains(kind(std.text.show(at))) { fail Unknown { text: text.clone() } }\n','',[5]),
 ('a second one replaces the first',M,'(.None, .None) =>','(_, .None) =>',[6]),
+('a move sees the jobs of the one before','machine/machine.blood','Machine.on(h.at, e, now, mut own)','Machine.on(h.at, e, now, mut jobs)',[8]),
 ('SQL: the revision is not looked at','sql/tables.blood','where id = $id and revision = $revision','where id = $id and $revision >= 0',[7]),
 ('SQL: a deadline a moment late','sql/tables.blood','where due <= $now','where due < $now',[7]),
 ('SQL: a job is not put off','sql/tables.blood','set at = $again where','set at = $again - $again where',[7]),

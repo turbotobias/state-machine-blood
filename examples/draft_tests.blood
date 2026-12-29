@@ -34,6 +34,42 @@ test "a law may say that something is always told" {
 On on Flip -> Off + Tell")
 }
 
+/// Two times that have come at once, and the later one empties the list.
+@derive(Copy, std.Show, std.Draw, std.Json)
+@std.Json(tag: "_tag", deny_unknown_fields)
+enum Bells { Off, Both { until: machine.Due }, Last { until: machine.Due } }
+@derive(Copy, std.Show, std.Draw)
+enum Hour { Start, First, Second }
+@derive(Copy, std.Show, std.Draw, std.Json)
+@std.Json(tag: "_tag", deny_unknown_fields)
+enum Pull { Ring, Stop }
+@derive(Copy, std.Show, std.Draw)
+enum Quiet { RingsWhenOff }
+impl machine.Machine<Hour, Pull, Quiet> for Bells {
+    fn start() -> Self { .Off }
+    fn on(s: Self, e: Hour, now: machine.Now, mut jobs: Vec<Pull>) -> Self {
+        match (s, e) {
+            (.Off, .Start) => .Both { until: now.plus(1_000) },
+            (.Both { until }, .First) => { jobs.push(.Ring); .Last { until } },
+            (.Last { .. }, .Second) => { jobs.clear(); jobs.push(.Stop); .Off },
+            _ => s,
+        }
+    }
+    fn due(s: Self) -> Vec<(machine.Due, Hour)> {
+        match s { .Off => [], .Both { until } => [(until, .First)], .Last { until } => [(until, .Second)] }
+    }
+    fn ignores(s: Self) -> Vec<Hour> {
+        match s { .Off => [.First, .Second], .Both { .. } => [.Start, .Second], .Last { .. } => [.Start, .First] }
+    }
+    fn breaks(_law: Quiet, from: Self, _e: Hour, _to: Self, jobs: Vec<Pull>) -> bool { from is .Off && jobs.any({ j => j is .Ring }) }
+}
+test "a move sees only its own jobs" {
+    let bells = machine.check<Bells, Hour, Pull, Quiet>()
+    let on = bells.next(.Off, 0, .Some(.Start))
+    let off = bells.next(on.state, 1_000, .None)
+    assert off.state is .Off && off.jobs.len() == 2
+}
+
 /// All it is told is until when.
 @derive(Copy, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag", deny_unknown_fields)

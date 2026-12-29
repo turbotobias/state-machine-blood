@@ -104,9 +104,11 @@ fn Proved.run<S: Machine<E, J, L> + std.Show, E, J, L>(m: Proved<S, E, J, L>, mu
 }
 /// The one place where a machine moves. What was not proved does not happen: it stops here, before anything is kept.
 priv fn Proved.step<S: Machine<E, J, L> + std.Show, E, J, L>(m: Proved<S, E, J, L>, mut h: Held<S>, e: E, now: Now, mut jobs: Vec<J>) {
-    let to = Machine.on(h.at, e, now, mut jobs)
+    let own: Vec<J> = []
+    let to = Machine.on(h.at, e, now, mut own)
     assert m.kinds.contains(kind(std.text.show(to)))
     h.at = to
+    for one in move own { jobs.push(move one) }
 }
 
 impl std.Json for Id {

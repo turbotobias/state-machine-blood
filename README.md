@@ -13,15 +13,15 @@ to. If one is not answered, or a law breaks, it is refused, with the shortest wa
 It needs Blood 0.0.26 or later.
 
 ```bash
-blood pkg add github:turbotobias/state-machine-blood@v0.2.2 --path machine --caps Clock
+blood pkg add github:turbotobias/state-machine-blood@v0.2.3 --path machine --caps Clock
 ```
 
 To save in SQLite, `package.blood` holds these, and then `blood pkg lock`:
 
 ```blood
 deps: [
-    Dep { name: "machine", source: .Git { url: "https://github.com/turbotobias/state-machine-blood.git", tag: "v0.2.2", path: "machine" }, caps: [.Clock] },
-    Dep { name: "machine.sql", source: .Git { url: "https://github.com/turbotobias/state-machine-blood.git", tag: "v0.2.2", path: "sql" }, caps: [.Clock, .Fs, .Stdio] },
+    Dep { name: "machine", source: .Git { url: "https://github.com/turbotobias/state-machine-blood.git", tag: "v0.2.3", path: "machine" }, caps: [.Clock] },
+    Dep { name: "machine.sql", source: .Git { url: "https://github.com/turbotobias/state-machine-blood.git", tag: "v0.2.3", path: "sql" }, caps: [.Clock, .Fs, .Stdio] },
     Dep { name: "sql", source: .Blood, caps: [.Clock] },
     Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] },
 ],
@@ -159,5 +159,7 @@ it.
 
 - [examples/order.blood](examples/order.blood): a seat, its hold and its payment, with a law for each way to lose money.
 - [shop/shop.blood](shop/shop.blood): a program that sells seats, to be killed whenever you like.
-- [state-machine-ts-effect](https://github.com/turbotobias/state-machine-ts-effect): the same in TypeScript and Effect, with the same tables and JSON.
+- The same for [TypeScript and Effect](https://github.com/turbotobias/state-machine-ts-effect),
+  [Swift](https://github.com/turbotobias/state-machine-swift) and
+  [Rust](https://github.com/turbotobias/state-machine-rust), with the same tables.
 - [AGENTS.md](AGENTS.md): how to change this repository.
