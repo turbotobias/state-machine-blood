@@ -1,1 +1,1 @@
-Package { name: "examples", deps: [Dep { name: "machine", source: .Path { path: "../machine" } }] }
+Package { name: "examples", deps: [Dep { name: "machine", caps: [.Clock] }] }

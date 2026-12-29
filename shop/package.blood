@@ -2,9 +2,9 @@ Package {
     name: "shop",
     entry: "shop.main",
     deps: [
-        Dep { name: "machine", source: .Path { path: "../machine" } },
-        Dep { name: "machine.sql", source: .Path { path: "../sql" }, caps: [.Clock, .Fs, .Stdio] },
-        Dep { name: "examples", source: .Path { path: "../examples" } },
+        Dep { name: "machine", caps: [.Clock] },
+        Dep { name: "machine.sql", caps: [.Clock, .Fs, .Stdio] },
+        Dep { name: "examples", caps: [.Clock] },
         Dep { name: "sql", source: .Blood, caps: [.Clock] },
         Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] },
         Dep { name: "bsqlite", source: .Blood, caps: [.Clock, .Fs, .Stdio] },

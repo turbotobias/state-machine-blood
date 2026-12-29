@@ -1,1 +1,1 @@
-Package { name: "machine", deps: [Dep { name: "verify", source: .Blood }] }
+Package { name: "machine", caps: [.Clock], deps: [Dep { name: "verify", source: .Blood }] }
