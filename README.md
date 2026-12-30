@@ -1,5 +1,12 @@
 # State machine for Blood
 
+**Your compiler lets this through, but our state machine doesn’t.**
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset=".github/invitation-night.webp">
+  <img src=".github/invitation-day.webp" width="840" alt="An invitation to dinner at Nora’s. It expired on Friday, and it still says: You’re in!">
+</picture>
+
 **No unintended state.** You write what something can be and what can happen to it, as Blood enums. Every event is tried in
 every state before it may run.
 
@@ -28,7 +35,7 @@ deps: [
 grants: [Grant { via: ["sql.sqlite", "bsqlite"], caps: [.Clock, .Fs, .Stdio] }],
 ```
 
-A machine is an enum and a few functions:
+This is the invitation on the card. A machine is an enum and a few functions:
 
 ```blood
 /// An invitation: it runs out after a week, and nobody gets in late.
@@ -93,6 +100,12 @@ test "nobody gets in late" {
 Sent @due on Accept -> Accepted + Welcome
 Sent @due on Late -> Expired")
 }
+```
+
+Let an expired one in, as on the card. It compiles, and it is refused:
+
+```text
+it breaks NobodyGetsInLate: Expired on Accept -> Accepted
 ```
 
 ## Run it
