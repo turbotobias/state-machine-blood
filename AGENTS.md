@@ -12,7 +12,7 @@ python3 crash.py shop/shop /tmp/rows.db 20                  # kills programs at 
 - **A check is never lost.** What refuses less than before needs the reason in the commit, and a new check comes with a fault
   in `break.py`.
 - The words of a move, the tables and the JSON are the same as in
-  [state-machine-ts-effect](https://github.com/turbotobias/state-machine-ts-effect), which compares the two on random
+  [typescript-machine](https://github.com/turbotobias/typescript-machine), which compares the two on random
   machines (`alike/alike.py`). Change them in both, or in neither.
 - It is public: no product's name, path, data or rule in code, tests, commits or issues.
 - A package names its sibling without a path, or nobody outside this repository can add it.
