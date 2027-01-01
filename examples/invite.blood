@@ -1,4 +1,4 @@
-/// An invitation: it runs out after a week, and nobody gets in late.
+/// An invitation. It runs out after a week. Nobody gets in late.
 namespace invite
 @derive(Copy, std.Show, std.Draw, std.Json)
 @std.Json(tag: "_tag", deny_unknown_fields)
@@ -14,7 +14,7 @@ pub enum Law { NobodyGetsInLate, OnlyGuestsAreWelcomed }
 
 impl machine.Machine<Event, Job, Law> for Invite {
     fn start() -> Self { .New }
-    /// What it is after `e`. What is to be done about it goes into `jobs`.
+    /// What happens when? Work goes into `jobs`.
     fn on(s: Self, e: Event, now: machine.Now, mut jobs: Vec<Job>) -> Self {
         match (s, e) {
             (.New, .Send) => { jobs.push(.Mail); .Sent { until: now.plus(7 * 86_400_000) } },
@@ -23,22 +23,22 @@ impl machine.Machine<Event, Job, Law> for Invite {
             _ => s,
         }
     }
-    /// The times it waits for, and the event that comes at each.
+    /// What comes by itself, and when?
     fn due(s: Self) -> Vec<(machine.Due, Event)> { match s { .Sent { until } => [(until, .Late)], _ => [] } }
-    /// Every state says which events do nothing there. One too many or too few is refused.
+    /// When does nothing happen?
     fn ignores(s: Self) -> Vec<Event> {
         match s { .New => [.Accept, .Late], .Sent { .. } => [.Send], .Accepted | .Expired => [.Send, .Accept, .Late] }
     }
-    /// Where it may stay for good.
+    /// Where may it end?
     fn ends(s: Self) -> bool { s is .Accepted | .Expired }
-    /// The laws, each by what would break it.
+    /// What must never happen?
     fn breaks(law: Law, from: Self, _e: Event, to: Self, jobs: Vec<Job>) -> bool {
         match law {
             .NobodyGetsInLate => from is .Expired && to is .Accepted,
             .OnlyGuestsAreWelcomed => !(to is .Accepted) && jobs.contains(.Welcome),
         }
     }
-    /// Only for one that is saved: its table, and one of every kind of state and job ever written there.
+    /// Only if you save it: its table, and one of each state and job you ever saved.
     fn saved() -> Option<machine.Saved> {
         .Some(machine.Saved {
             table: "invites",
