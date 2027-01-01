@@ -71,7 +71,7 @@ Use https://github.com/turbotobias/blood-machine here. Its README says when and 
 **By hand.**
 
 ```bash
-blood pkg add github:turbotobias/blood-machine@v0.2.4 --path machine --caps Clock
+blood pkg add github:turbotobias/blood-machine@v0.3.0 --path machine --caps Clock
 ```
 
 It needs Blood 0.0.30 or later.
@@ -83,8 +83,8 @@ Put this in `package.blood`. Then run `blood pkg lock`.
 
 ```blood
 deps: [
-    Dep { name: "machine", source: .Git { url: "https://github.com/turbotobias/blood-machine.git", tag: "v0.2.4", path: "machine" }, caps: [.Clock] },
-    Dep { name: "machine.sql", source: .Git { url: "https://github.com/turbotobias/blood-machine.git", tag: "v0.2.4", path: "sql" }, caps: [.Clock, .Fs, .Random, .Stdio] },
+    Dep { name: "machine", source: .Git { url: "https://github.com/turbotobias/blood-machine.git", tag: "v0.3.0", path: "machine" }, caps: [.Clock] },
+    Dep { name: "machine.sql", source: .Git { url: "https://github.com/turbotobias/blood-machine.git", tag: "v0.3.0", path: "sql" }, caps: [.Clock, .Fs, .Random, .Stdio] },
     Dep { name: "sql", source: .Blood, caps: [.Clock] },
     Dep { name: "sql.sqlite", source: .Blood, caps: [.Clock, .Fs, .Random, .Stdio] },
 ],
@@ -325,7 +325,7 @@ provide { sql.sqlite.Open("rows.db", .{ busy_ms: 20_000 }), machine.sql.Tables([
     let _ = invites.create("ada")?
     let _ = invites.send("ada", .Send)?
     // Every minute: do what is due.
-    invites.tick() { id, job => match job { .Mail => mail(id), .Welcome => welcome(id) } }?
+    invites.tick() { id, job, key => match job { .Mail => mail(id, key), .Welcome => welcome(id, key) } }?
 }
 ```
 
@@ -337,13 +337,15 @@ provide { sql.sqlite.Open("rows.db", .{ busy_ms: 20_000 }), machine.sql.Tables([
 
 It is saved in SQLite. In a test, use `machine.InMemory` instead.
 
-The state and its jobs are saved together, or not at all. A job that fails is tried again after a minute.
+The state and its jobs are saved together, or not at all. A job's answer and its “done” are saved together too.
+
+A job that fails is tried again after a minute, with the same `key`. No other job has that key. Give it to whoever does the job. Many mail and payment services skip a key they have seen.
 
 ## What it can’t do, on purpose
 
 | It can’t | Why not |
 | --- | --- |
-| **Do a job exactly once** | Nobody can. Your app can crash after the mail is sent, but before that is saved. So the job runs again. Give it an id, and the second one is skipped |
+| **Do a job exactly once** | Nobody can. Your app can crash after the mail is sent, but before that is saved. So the job runs again, with the same `key`. Give the key to the mail service, and it skips the second one |
 | **Look outside itself** | The same box must always give the same answer. If it could look at the clock or your variables, testing every box would prove nothing |
 | **Take any number or text** | There would be no end of boxes to try. Name the values it can have, or keep it outside and send its id |
 | **Be shared by an app and its server** | You update one before the other. Then they no longer agree on the states. Send events instead |

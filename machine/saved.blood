@@ -4,8 +4,9 @@ namespace machine
 /// Where rows are. Each of these is one transaction, done whole or not at all.
 pub service Rows {
     fn read(table: str, id: str) -> Option<Row> fails { Down };
-    /// Writes the row and adds the jobs, when the row is still as it was read: none, or that revision. Says whether it did.
-    fn save(table: str, id: str, was: Option<i64>, text: str, due: Option<i64>, jobs: Vec<str>) -> bool fails { Down };
+    /// Writes the row, adds the jobs, and takes away the one that this is the answer of, when the row is still as it was read:
+    /// none, or that revision. Says whether it did.
+    fn save(table: str, id: str, was: Option<i64>, text: str, due: Option<i64>, jobs: Vec<str>, did: Option<i64>) -> bool fails { Down };
     /// The ids whose time has come, the oldest first.
     fn late(table: str, now: i64) -> Vec<str> fails { Down };
     /// The oldest job whose time has come. Nobody else gets it before `again`.
@@ -15,9 +16,9 @@ pub service Rows {
 @derive(Eq, std.Hash, std.Show)
 pub struct Row { pub revision: i64, pub text: str }
 @derive(Eq, std.Hash, std.Show)
-pub struct Owed { pub n: i64, pub id: str, pub job: str }
+pub struct Owed { pub n: i64, pub key: str, pub id: str, pub job: str }
 
-/// It was not reached. Nothing is lost: whatever was not saved did not happen.
+/// It was not reached, or its answer was lost. Look before you tell it again: it may have been saved.
 @derive(Eq, std.Show)
 pub struct Down { pub why: str }
 /// There is no row by that id.
@@ -29,7 +30,7 @@ pub struct Unknown { pub text: str }
 /// Jobs that are still to do, and why. Each comes again in a minute.
 @derive(Eq, std.Show)
 pub struct Undone { pub why: str }
-/// What came of a job. When nobody knows it is `Undone`, and done again: so give its id to whoever does it.
+/// What came of a job. When nobody knows it is `Undone`, and done again.
 pub enum Did<E> { Done, Came { e: E }, Undone { why: str } }
 
 priv const MINUTE: i64 = 60_000
@@ -52,35 +53,37 @@ fn Proved.place<S, E, J, L>(m: Proved<S, E, J, L>) -> str {
 /// A new one. Says whether there was none by that id.
 pub fn Proved.create<S: Machine<E, J, L> + std.Json, E, J, L>(m: Proved<S, E, J, L>, id: str) -> bool needs { Rows } fails { Down } {
     let new = m.hold()
-    Rows.save(m.place(), id, .None, new.text(), m.due(new), [])?
+    Rows.save(m.place(), id, .None, new.text(), m.due(new), [], .None)?
 }
 
 /// Tells it something, after everything whose time has come. Gives what it is then.
 pub fn Proved.send<S: Machine<E, J, L> + std.Show + std.Json, E: std.Clone, J: std.Json, L>(m: Proved<S, E, J, L>, id: str, e: E) -> S
-    needs { Rows, std.sys.Clock } fails { Down, Missing, Unknown } { m.turn(id, .Some(e.clone()))? }
+    needs { Rows, std.sys.Clock } fails { Down, Missing, Unknown } { m.turn(id, .Some(e.clone()), .None)? }
 
 /// What it is now, after everything whose time has come.
 pub fn Proved.look<S: Machine<E, J, L> + std.Show + std.Json, E, J: std.Json, L>(m: Proved<S, E, J, L>, id: str) -> S
-    needs { Rows, std.sys.Clock } fails { Down, Missing, Unknown } { m.turn(id, .None)? }
+    needs { Rows, std.sys.Clock } fails { Down, Missing, Unknown } { m.turn(id, .None, .None)? }
 
-/// Reads, moves and saves, again from the start when somebody else was first.
-priv fn Proved.turn<S: Machine<E, J, L> + std.Show + std.Json, E, J: std.Json, L>(m: Proved<S, E, J, L>, id: str, e: Option<E>) -> S
+/// Reads, moves and saves, again from the start when somebody else was first. `did` is the job that this is the answer of.
+priv fn Proved.turn<S: Machine<E, J, L> + std.Show + std.Json, E, J: std.Json, L>(m: Proved<S, E, J, L>, id: str, e: Option<E>, did: Option<i64>) -> S
     needs { Rows, std.sys.Clock } fails { Down, Missing, Unknown } {
     for _ in 0..TRIES {
         let .Some(row) = Rows.read(m.place(), id)? else { fail Missing { id: id.clone() } }
         let held = m.open(row.text)?
         let jobs = m.run(mut held, clock_ms(), e)
         let text = held.text()
-        let same = text == row.text && jobs.len() == 0
-        if same || Rows.save(m.place(), id, .Some(row.revision), text, m.due(held), [std.json.encode(j) for j in jobs])? { return (move held).at }
+        let same = text == row.text && jobs.len() == 0 && did is .None
+        if same || Rows.save(m.place(), id, .Some(row.revision), text, m.due(held), [std.json.encode(j) for j in jobs], did)? { return (move held).at }
     }
     fail Down { why: "${TRIES} others were first" }
 }
 
 /// Everything whose time has come: deadlines, and then the jobs, the oldest first. `work` does one, and says what
-/// came of it. What can not be opened stops nothing else, and is told at the end. From a cron or an alarm, and after
-/// a `send` whose job should not wait for that.
-pub fn Proved.tick<S: Machine<E, J, L> + std.Show + std.Json, E: std.Clone, J: std.Json, L>(m: Proved<S, E, J, L>, work: |str, J| -> Did<E>)
+/// came of it. That it is done is saved with that event, or not at all. When it is `Undone`, or takes more than a
+/// minute, it is done again with the same key, which comes last and no other job has: give that to whoever does it.
+/// What can not be opened stops nothing else, and is told at the end. From a cron or an alarm, and after a `send`
+/// whose job should not wait for that.
+pub fn Proved.tick<S: Machine<E, J, L> + std.Show + std.Json, E: std.Clone, J: std.Json, L>(m: Proved<S, E, J, L>, work: |str, J, str| -> Did<E>)
     needs { Rows, std.sys.Clock } fails { Down, Undone } {
     let undone: Vec<str> = []
     for id in Rows.late(m.place(), std.sys.Clock.wall().ns / 1_000_000)? {
@@ -90,9 +93,9 @@ pub fn Proved.tick<S: Machine<E, J, L> + std.Show + std.Json, E: std.Clone, J: s
         let now = std.sys.Clock.wall().ns / 1_000_000
         let .Some(owed) = Rows.take(m.place(), now, now + MINUTE)? else { break }
         let left: Option<str> = try {
-            match work(owed.id, std.json.decode<J>(owed.job)?) {
-                .Done => .None,
-                .Came { e } => { let _ = m.send(owed.id, e)?; .None },
+            match work(owed.id, std.json.decode<J>(owed.job)?, owed.key) {
+                .Done => { Rows.done(m.place(), owed.n)?; .None },
+                .Came { e } => { let _ = m.turn(owed.id, .Some(e.clone()), .Some(owed.n))?; .None },
                 .Undone { why } => .Some(why.clone()),
             }
         } catch {
@@ -101,7 +104,7 @@ pub fn Proved.tick<S: Machine<E, J, L> + std.Show + std.Json, E: std.Clone, J: s
             Unknown { text } => .Some("it is $text, nothing that this machine can be"),
             _ => ?,
         }
-        if left is .Some(why) { undone.push("${owed.id} ${owed.job}: ${why}") } else { Rows.done(m.place(), owed.n)? }
+        if left is .Some(why) { undone.push("${owed.id} ${owed.job}: ${why}") }
     }
     if undone.len() > 0 { fail Undone { why: std.text.join(undone, "\n") } }
 }

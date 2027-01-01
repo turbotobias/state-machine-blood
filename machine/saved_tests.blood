@@ -45,13 +45,13 @@ impl Machine<Told, Todo, Rule> for Pair {
 /// What the store or the world said to a program, so that it can be brought back to where it was.
 @derive(Eq, std.Hash, std.Show)
 priv enum Said { Read { row: Option<Row> }, Save { did: bool }, Late { ids: Vec<str> }, Take { owed: Option<Owed> }, Done, Did }
-priv struct Turns { world: World, did: Vec<Todo>, said: Vec<Said>, at: u64, fresh: bool }
+priv struct Turns { world: World, did: Vec<Todo>, keys: Vec<(Todo, str)>, said: Vec<Said>, at: u64, fresh: bool }
 /// Says again what it said, then does one thing more, and then stops the program there.
-priv fn next(turns: std.sync.Shared<std.sync.Mutex<Turns>>, act: |mut World, mut Vec<Todo>| -> Said) -> Said fails { Down } {
+priv fn next(turns: std.sync.Shared<std.sync.Mutex<Turns>>, act: |mut World, mut Vec<Todo>, mut Vec<(Todo, str)>| -> Said) -> Said fails { Down } {
     let one: Option<Said> = turns.with_mutex { t =>
         if t.at == t.said.len() && !t.fresh {
             t.fresh = true
-            let new = act(mut t.world, mut t.did)
+            let new = act(mut t.world, mut t.did, mut t.keys)
             t.said.push(new)
         }
         t.at += 1
@@ -60,30 +60,30 @@ priv fn next(turns: std.sync.Shared<std.sync.Mutex<Turns>>, act: |mut World, mut
     let .Some(said) = one else { fail Down { why: "stopped" } }
     said
 }
-priv service Stage { fn act(job: Todo) fails { Down }; }
+priv service Stage { fn act(job: Todo, key: str) fails { Down }; }
 priv layer OneMore(turns: view std.sync.Shared<std.sync.Mutex<Turns>>): Rows, Stage {
     fn read(table: str, id: str) -> Option<Row> fails { Down } {
-        let said: Said = next(turns, { w, _d => .Read { row: World.read(w, table, id) } })?
+        let said: Said = next(turns, { w, _d, _k => .Read { row: World.read(w, table, id) } })?
         let .Read { row } = said else { fail Down { why: "other" } }
         row
     }
-    fn save(table: str, id: str, was: Option<i64>, text: str, due: Option<i64>, jobs: Vec<str>) -> bool fails { Down } {
-        let said: Said = next(turns, { w, _d => .Save { did: w.save(table, id, was, text, due, jobs) } })?
+    fn save(table: str, id: str, was: Option<i64>, text: str, due: Option<i64>, jobs: Vec<str>, did: Option<i64>) -> bool fails { Down } {
+        let said: Said = next(turns, { w, _d, _k => .Save { did: w.save(table, id, was, text, due, jobs, did) } })?
         let .Save { did } = said else { fail Down { why: "other" } }
         did
     }
     fn late(table: str, now: i64) -> Vec<str> fails { Down } {
-        let said: Said = next(turns, { w, _d => .Late { ids: w.late(table, now) } })?
+        let said: Said = next(turns, { w, _d, _k => .Late { ids: w.late(table, now) } })?
         let .Late { ids } = said else { fail Down { why: "other" } }
         ids
     }
     fn take(table: str, now: i64, again: i64) -> Option<Owed> fails { Down } {
-        let said: Said = next(turns, { w, _d => .Take { owed: World.take(mut w, table, now, again) } })?
+        let said: Said = next(turns, { w, _d, _k => .Take { owed: World.take(mut w, table, now, again) } })?
         let .Take { owed } = said else { fail Down { why: "other" } }
         owed
     }
-    fn done(table: str, n: i64) fails { Down } { let _ = next(turns, { w, _d => { w.done(table, n); .Done } })? }
-    fn act(job: Todo) fails { Down } { let _ = next(turns, { _w, d => { d.push(job); .Did } })? }
+    fn done(table: str, n: i64) fails { Down } { let _ = next(turns, { w, _d, _k => { w.done(table, n); .Done } })? }
+    fn act(job: Todo, key: str) fails { Down } { let _ = next(turns, { _w, d, k => { d.push(job); k.push((job, key.clone())); .Did } })? }
 }
 /// The time it is, for as long as one step takes.
 priv layer At(ms: i64): std.sys.Clock {
@@ -101,8 +101,8 @@ priv fn run(pair: Proved<Pair, Told, Todo, Rule>, program: Program) -> bool need
         match program {
             .TellsA => { let _ = pair.send("x", .A)? },
             .TellsB => { let _ = pair.send("x", .B)? },
-            .Ticks => pair.tick() { _id, job =>
-                try { Stage.act(job)?; .Came { e: match job { .DoA => .DidA, .DoB => .DidB } } } catch { Down { why } => .Undone { why } }
+            .Ticks => pair.tick() { _id, job, key =>
+                try { Stage.act(job, key)?; .Came { e: match job { .DoA => .DidA, .DoB => .DidB } } } catch { Down { why } => .Undone { why } }
             }?,
         }
         true
@@ -112,19 +112,21 @@ priv fn run(pair: Proved<Pair, Told, Todo, Rule>, program: Program) -> bool need
 @derive(Eq, std.Hash, std.Show)
 priv struct Running { program: Program, said: Vec<Said>, ended: bool, died: bool }
 @derive(Eq, std.Hash, std.Show)
-priv struct Both { world: World, did: Vec<Todo>, now: i64, all: Vec<Running>, wrong: str }
+priv struct Both { world: World, did: Vec<Todo>, keys: Vec<(Todo, str)>, now: i64, all: Vec<Running>, wrong: str }
 @derive(Copy, Eq, std.Show)
 priv enum Next { Step { at: u64 }, Dies { at: u64 }, Minute }
-priv struct Crowd { pair: Proved<Pair, Told, Todo, Rule>, programs: Vec<Program> }
+/// Some come by first, each with nobody in its way, and then these, in every order.
+priv struct Crowd { pair: Proved<Pair, Told, Todo, Rule>, before: Vec<Program>, programs: Vec<Program> }
 
 priv fn Both.step(b: Both, pair: Proved<Pair, Told, Todo, Rule>, at: u64) -> Both {
-    let turns = std.sync.Shared.new_mutex<Turns>(Turns { world: b.world.clone(), did: b.did.clone(), said: b.all[at].said.clone(), at: 0, fresh: false })
+    let turns = std.sync.Shared.new_mutex<Turns>(Turns { world: b.world.clone(), did: b.did.clone(), keys: b.keys.clone(), said: b.all[at].said.clone(), at: 0, fresh: false })
     defer std.sync.Shared.release_mutex(move turns)
     let ended = provide { OneMore(turns), At(b.now) } { run(pair, b.all[at].program) }
     let out = b.clone()
     turns.with_mutex { t =>
         out.world = t.world.clone()
         out.did = t.did.clone()
+        out.keys = t.keys.clone()
         out.all[at].said = t.said.clone()
     }
     out.all[at].ended = ended
@@ -134,8 +136,11 @@ priv fn Both.step(b: Both, pair: Proved<Pair, Told, Todo, Rule>, at: u64) -> Bot
 impl verify.Model<Both, Next> for Crowd {
     fn init(m: Self, mut out: Vec<Both>) {
         let world = World { rows: [], jobs: [], next: 0 }
-        let _ = World.save(mut world, m.pair.place(), "x", .None, "{\"a\":\"No\",\"b\":\"No\"}", .None, [])
-        out.push(Both { world, did: [], now: 0, all: [Running { program: p, said: [], ended: false, died: false } for p in m.programs], wrong: "" })
+        let _ = World.save(mut world, m.pair.place(), "x", .None, "{\"a\":\"No\",\"b\":\"No\"}", .None, [], .None)
+        let first = Both { world, did: [], keys: [], now: 0, all: [], wrong: "" }
+        for one in m.before { first = first.alone(m.pair, one) }
+        first.all = [Running { program: p, said: [], ended: false, died: false } for p in m.programs]
+        out.push(first)
     }
     fn actions(m: Self, _b: Both, mut out: Vec<Next>) {
         out.push(.Minute)
@@ -149,10 +154,34 @@ impl verify.Model<Both, Next> for Crowd {
         }
     }
     fn check(m: Self, b: Both, mut broken: Vec<verify.FailureId>) {
-        for one in b.all { if !one.ended && !one.died { return } }
-        let why = afterwards(b, m.pair)
+        let why = b.never(m.pair)
+        if why == "" {
+            for one in b.all { if !one.ended && !one.died { return } }
+            why = afterwards(b, m.pair)
+        }
         if why != "" { broken.push(verify.FailureId.invariant(why, .Custom(why.clone()))) }
     }
+}
+
+/// What is never so, not even for a moment.
+priv fn Both.never(b: Both, pair: Proved<Pair, Told, Todo, Rule>) -> str {
+    let .Some(row) = World.read(b.world, pair.place(), "x") else { return "" }
+    let at = try { pair.open(row.text)?.at } catch { Unknown { .. } => return "" }
+    for j in b.world.jobs {
+        if at.a is .Yes && j.job.contains("DoA") || at.b is .Yes && j.job.contains("DoB") { return "a job is still owed when its answer is saved" }
+    }
+    // A key is of one job, and a job has one key.
+    for (job, key) in b.keys { for (other, its) in b.keys { if (job == other) != (key == its) { return "a key is not the same each time, or is of two jobs" } } }
+    ""
+}
+
+/// One more comes by, with nobody in its way.
+priv fn Both.alone(b: Both, pair: Proved<Pair, Told, Todo, Rule>, program: Program) -> Both {
+    let c = b.clone()
+    c.all.push(Running { program, said: [], ended: false, died: false })
+    let last = c.all.len() - 1
+    while !c.all[last].ended { c = c.step(pair, last) }
+    c
 }
 
 /// Everybody has gone. One more comes by, twice, a minute apart, with nobody in its way: is all as it was promised?
@@ -160,9 +189,7 @@ priv fn afterwards(b: Both, pair: Proved<Pair, Told, Todo, Rule>) -> str {
     let c = b.clone()
     for _ in 0..2 {
         c.now += 60_000
-        c.all.push(Running { program: .Ticks, said: [], ended: false, died: false })
-        let last = c.all.len() - 1
-        while !c.all[last].ended { c = c.step(pair, last) }
+        c = c.alone(pair, .Ticks)
     }
     let .Some(row) = World.read(c.world, pair.place(), "x") else { return "the row is gone" }
     let at = try { pair.open(row.text)?.at } catch { Unknown { .. } => return "the row can not be opened" }
@@ -176,9 +203,10 @@ priv fn afterwards(b: Both, pair: Proved<Pair, Told, Todo, Rule>) -> str {
     ""
 }
 
-priv fn crowd(programs: Vec<Program>) needs { std.test.Asserts } {
+priv fn crowd(programs: Vec<Program>) needs { std.test.Asserts } { crowd_after([], programs) }
+priv fn crowd_after(before: Vec<Program>, programs: Vec<Program>) needs { std.test.Asserts } {
     let pair = check<Pair, Told, Todo, Rule>()
-    let found = verify.spec<Crowd, Both, Next>(Crowd { pair, programs: programs.clone() }).try_explore(.{ name: "crowd", max_states: .Some(2_000_000) })
+    let found = verify.spec<Crowd, Both, Next>(Crowd { pair, before: before.clone(), programs: programs.clone() }).try_explore(.{ name: "crowd", max_states: .Some(2_000_000) })
     match found.verdict {
         .Proved { .. } => { assert found.space.states_len() > 20 },
         .Violated { id, witness: .Trace { steps, .. }, .. } => std.test.fail_msg("${id.op}: ${steps}"),
@@ -188,4 +216,5 @@ priv fn crowd(programs: Vec<Program>) needs { std.test.Asserts } {
 test "two tell it something, and either dies anywhere" { crowd([.TellsA, .TellsB]) }
 test "two tell it the same" { crowd([.TellsA, .TellsA]) }
 test "one tells it something while another does the jobs" { crowd([.TellsA, .Ticks]) }
+test "one does a job while another tells it something" { crowd_after([.TellsA], [.TellsB, .Ticks]) }
 test "two do the jobs" { crowd([.TellsA, .Ticks, .Ticks]) }

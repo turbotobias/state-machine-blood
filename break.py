@@ -119,14 +119,22 @@ WHY |= {
 'a job forgotten': '+Held @due Unasked on Pay #1 -> Held @due Asked #1', 'a job about another id': 'Asked #2 again + Ask #1',
 'another job than the one it owes': 'nothing asks for NoSeat', 'a job that nothing asks for': 'nothing asks for Never', 'a job forgotten the second time': '+Saved ~1 on Wrote ~2 -> Saved ~2'}
 S, M = 'machine/saved.blood', 'machine/memory.blood'
-T = ['machine.two tell it something, and either dies anywhere', 'machine.two tell it the same', 'machine.one tells it something while another does the jobs', 'machine.two do the jobs', 'order.a hold runs out by itself', 'order.one that cannot be opened stops nothing else, and is told', 'order.it is saved, and does what it owes', 'machine.sql.the tables say what the rows in memory say, whatever is asked in whatever order', 'draft.a move sees only its own jobs']
+T = ['machine.two tell it something, and either dies anywhere', 'machine.two tell it the same', 'machine.one tells it something while another does the jobs', 'machine.two do the jobs', 'order.a hold runs out by itself', 'order.one that cannot be opened stops nothing else, and is told', 'order.it is saved, and does what it owes', 'machine.sql.the tables say what the rows in memory say, whatever is asked in whatever order', 'draft.a move sees only its own jobs', 'order.a job is tried again with the same key, and no other has it', 'order.a job with no answer, or one that changes nothing, is done once', 'machine.sql.a job keeps its key, and no other has it', 'machine.one does a job while another tells it something']
 IN_SAVING = [
 ('the revision is not looked at',M,'if row.revision == revision =>','if row.revision >= 0 && revision >= 0 =>',[0]),
-('somebody else was first, and nobody notices',S,'        if same || Rows.save(m.place(), id, .Some(row.revision), text, m.due(held), [std.json.encode(j) for j in jobs])? { return (move held).at }','        let _ = Rows.save(m.place(), id, .Some(row.revision), text, m.due(held), [std.json.encode(j) for j in jobs])?\n        return (move held).at',[0]),
-('the jobs are not kept with the row',S,'m.due(held), [std.json.encode(j) for j in jobs])?','m.due(held), [])?',[2]),
+('somebody else was first, and nobody notices',S,'        if same || Rows.save(m.place(), id, .Some(row.revision), text, m.due(held), [std.json.encode(j) for j in jobs], did)? { return (move held).at }','        let _ = Rows.save(m.place(), id, .Some(row.revision), text, m.due(held), [std.json.encode(j) for j in jobs], did)?\n        return (move held).at',[0]),
+('the jobs are not kept with the row',S,'m.due(held), [std.json.encode(j) for j in jobs], did)?','m.due(held), [], did)?',[2]),
 ('done before it is done',S,'        let left: Option<str> = try {','        Rows.done(m.place(), owed.n)?\n        let left: Option<str> = try {',[2]),
-('done before its answer is saved',S,'.Came { e } => { let _','.Came { e } => { Rows.done(m.place(), owed.n)?; let _',[2]),
-('a job is never marked done',S,' else { Rows.done(m.place(), owed.n)? }','',[2]),
+('a job is never marked done',S,'.Done => { Rows.done(m.place(), owed.n)?; .None }','.Done => .None',[10]),
+('its answer is saved, and the job is still owed',S,'.Some(e.clone()), .Some(owed.n))?','.Some(e.clone()), .None)?',[2]),
+('its answer is saved, and then that it is done',S,'.Some(e.clone()), .Some(owed.n))?;','.Some(e.clone()), .None)?; Rows.done(m.place(), owed.n)?;',[2]),
+('an answer that changes nothing, and the job is still owed',S,'jobs.len() == 0 && did is .None','jobs.len() == 0',[10]),
+('another job is done with the key of the first',S,'std.json.decode<J>(owed.job)?, owed.key)','std.json.decode<J>(owed.job)?, owed.id)',[12]),
+('SQL: done, and its answer was not saved','sql/tables.blood','if saved && did is .Some(n)','if did is .Some(n)',[7]),
+('SQL: its answer is saved, and the job is still owed','sql/tables.blood','if saved && did is .Some(n)','if !saved && did is .Some(n)',[7]),
+('SQL: another key each time','sql/tables.blood','set at = $again where','set at = $again, key = lower(hex(randomblob(16))) where',[11]),
+('SQL: a key that another job has','sql/tables.blood','default (lower(hex(randomblob(16))))',"default 'a key'",[11]),
+('SQL: a key that is the same in every database','sql/tables.blood','returning n, key, id, job','returning n, cast(n as text) as key, id, job',[11]),
 ('the deadline is not saved',S,'text, m.due(held), [std','text, .None, [std',[4]),
 ('a bad row stops the others',S,'Unknown { text } => undone.push("$id is $text: nothing that this machine can be"), _ => ? }','_ => ? }',[5]),
 ('a state that was never proved is opened',S,'    if !m.kinds.contains(kind(std.text.show(at))) { fail Unknown { text: text.clone() } }\n','',[5]),

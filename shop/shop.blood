@@ -23,9 +23,9 @@ fn buy(orders: machine.Proved<order.Order, order.Event, order.Job, order.Law>, w
 }
 
 fn work(orders: machine.Proved<order.Order, order.Event, order.Job, order.Law>) needs { machine.Rows, machine.Outside, std.sys.Clock, std.sys.Stdio } fails { machine.Down, machine.Undone } {
-    orders.tick() { id, job =>
+    orders.tick() { id, job, key =>
         match job {
-            .Ask { ask } => try { say("asked $id ${ask.text()}")?; .Came { e: .Paid { receipt: ask } } } catch { std.sys.IoError { .. } => .Undone { why: "nobody listens" } },
+            .Ask { ask } => try { say("asked $id ${ask.text()} $key")?; .Came { e: .Paid { receipt: ask } } } catch { std.sys.IoError { .. } => .Undone { why: "nobody listens" } },
             .GiveBack { .. } | .Say { .. } => .Done,
         }
     }?

@@ -3,8 +3,10 @@ namespace machine.sql
 @derive(Copy, std.Show)
 priv enum Id2 { X, Y }
 @derive(Copy, std.Show)
-priv enum Call { Read { id: Id2 }, Save { id: Id2, was: Option<i64>, due: bool, jobs: bool }, Late, Take { later: bool }, Done { second: bool } }
+priv enum Call { Read { id: Id2 }, Save { id: Id2, was: Option<i64>, due: bool, jobs: bool, did: Option<i64> }, Late, Take { later: bool }, Done { second: bool } }
 
+/// Without its key, which is another in each.
+priv fn owed(one: Option<machine.Owed>) -> str { match one { .Some(o) => "${o.n} ${o.id} ${o.job}", .None => "nothing" } }
 /// What the store says to each of these, in order.
 priv fn play(calls: Vec<Call>) -> str needs { machine.Rows } {
     let out = ""
@@ -12,12 +14,12 @@ priv fn play(calls: Vec<Call>) -> str needs { machine.Rows } {
         let said = try {
             match call {
                 .Read { id } => "${machine.Rows.read("m", "$id")?}",
-                .Save { id, was, due, jobs } => "${machine.Rows.save("m", "$id",
+                .Save { id, was, due, jobs, did } => "${machine.Rows.save("m", "$id",
                     was, "it's ${out.len()} \"$id\" ü",
                     if due { .Some(match id { .X => 9, .Y => 3 }) } else { .None },
-                    if jobs { ["one", "two $id"] } else { [] })?}",
+                    if jobs { ["one", "two $id"] } else { [] }, did)?}",
                 .Late => "${machine.Rows.late("m", 9)?} ${machine.Rows.late("other", 9)?}",
-                .Take { later } => "${machine.Rows.take("m", if later { 60 } else { 0 }, 60)?} ${machine.Rows.take("other", 60, 90)?}",
+                .Take { later } => "${owed(machine.Rows.take("m", if later { 60 } else { 0 }, 60)?)} ${owed(machine.Rows.take("other", 60, 90)?)}",
                 .Done { second } => { machine.Rows.done("m", if second { 2 } else { 1 })?; machine.Rows.done("other", 3)?; "" },
             }
         } catch { machine.Down { why } => "down: $why" }
@@ -33,7 +35,7 @@ priv fn Dice.call(mut d: Dice) -> Call {
     let id: Id2 = if d.pick(2) == 0 { .X } else { .Y }
     match d.pick(8) {
         0 => .Read { id },
-        1 | 2 | 3 => .Save { id, was: if d.pick(4) == 0 { .None } else { .Some(d.pick(6).to_i64()) }, due: d.pick(2) == 0, jobs: d.pick(2) == 0 },
+        1 | 2 | 3 => .Save { id, was: if d.pick(4) == 0 { .None } else { .Some(d.pick(6).to_i64()) }, due: d.pick(2) == 0, jobs: d.pick(2) == 0, did: if d.pick(3) == 0 { .Some(1 + d.pick(2).to_i64()) } else { .None } },
         4 => .Late,
         5 | 6 => .Take { later: d.pick(2) == 0 },
         _ => .Done { second: d.pick(2) == 0 },
@@ -64,15 +66,38 @@ test "what is on the disk is there for the next program" {
     let path = dir.join("rows.db")?
     provide { sql.sqlite.Open(path, .{}), Tables(["m"]) } {
         sql.exec_script("pragma synchronous = off")?
-        assert machine.Rows.save("m", "x", .None, "first", .Some(5), ["a job"])?
+        assert machine.Rows.save("m", "x", .None, "first", .Some(5), ["a job"], .None)?
         assert sql.query_one<Level>("pragma synchronous", [])?.synchronous == 2
         assert sql.query_one<Drive>("pragma fullfsync", [])?.fullfsync == 1
     }
     provide { sql.sqlite.Open(path, .{}), Tables(["m"]) } {
         assert machine.Rows.read("m", "x")? == .Some(machine.Row { revision: 0, text: "first" })
         assert machine.Rows.late("m", 5)? == ["x"]
-        assert machine.Rows.take("m", 0, 60)?.is_some()
-        assert machine.Rows.take("m", 59, 119)?.is_none()
+        let first = machine.Rows.take("m", 0, 60)?
+        assert first.is_some() && machine.Rows.take("m", 59, 119)?.is_none()
+        assert machine.Rows.take("m", 60, 120)? == first
     }
+    }
+}
+
+/// The keys of two jobs, each as it was the first time and the second.
+priv fn keys() -> Vec<str> needs { machine.Rows } fails { machine.Down } {
+    machine.Rows.save("m", "x", .None, "first", .None, ["a job", "another"], .None)?
+    let all: Vec<str> = []
+    let times: Vec<i64> = [0, 0, 60, 60]
+    for now in times { if machine.Rows.take("m", now, now + 60)? is .Some(one) { all.push(one.key.clone()) } }
+    all
+}
+test "a job keeps its key, and no other has it" {
+    provide { std.sys.Host } {
+        let dir = std.test.TempDir.new()?
+        defer dir.close_quiet()
+        let one = provide { sql.sqlite.Open(dir.join("one.db")?, .{}), Tables(["m"]) } { keys()? }
+        let other = provide { sql.sqlite.Open(dir.join("other.db")?, .{}), Tables(["m"]) } { keys()? }
+        assert one.len() == 4 && one[0] == one[2] && one[1] == one[3]
+        let all: Set<str> = Set.new<str>()
+        for key in one { assert key.len() == 32; let _ = all.insert(key.clone()) }
+        for key in other { let _ = all.insert(key.clone()) }
+        assert all.len() == 4
     }
 }

@@ -31,7 +31,7 @@ Sold Taken #1 on Paid #2 -> Sold Taken #1 + GiveBack #2")
 }
 /// The bank says yes to everything, and `asked` keeps what it was asked.
 priv fn bank(orders: machine.Proved<Order, Event, Job, Law>, mut asked: Vec<str>) needs { machine.Rows, machine.Outside, std.sys.Clock } fails { machine.Down, machine.Undone } {
-    orders.tick() { id, job =>
+    orders.tick() { id, job, _key =>
         match job {
             .Ask { ask } => { asked.push("$id ${ask.text()}"); .Came { e: .Paid { receipt: ask } } },
             .GiveBack { .. } | .Say { .. } => .Done,
@@ -54,6 +54,48 @@ test "it is saved, and does what it owes" {
     }
 }
 
+test "a job is tried again with the same key, and no other has it" {
+    let orders = machine.check<Order, Event, Job, Law>()
+    provide { machine.InMemory, machine.Outsiders, std.sys.Clock.Test } {
+        for id in ["seat 1", "seat 2"] {
+            orders.create(id)?
+            orders.send(id, .Hold)?
+            orders.send(id, .Pay { ask: machine.Id.new("ask 1")? })?
+        }
+        let keys: Vec<str> = []
+        let told = try {
+            orders.tick() { _id, _job, key => keys.push(key.clone()); .Undone { why: "the bank does not answer" } }?
+            ""
+        } catch { machine.Undone { why } => why.clone(), _ => ? }
+        assert told.contains("the bank does not answer")
+        std.sys.Clock.TestControl.advance(std.time.seconds(60))
+        orders.tick() { _id, job, key =>
+            match job {
+                .Ask { ask } => { keys.push(key.clone()); .Came { e: .Paid { receipt: ask } } },
+                .GiveBack { .. } | .Say { .. } => .Done,
+            }
+        }?
+        assert keys.len() == 4 && keys[0] == keys[2] && keys[1] == keys[3] && keys[0] != keys[1]
+        assert orders.look("seat 2")?.seat is .Sold
+    }
+}
+
+test "a job with no answer, or one that changes nothing, is done once" {
+    let orders = machine.check<Order, Event, Job, Law>()
+    provide { machine.InMemory, machine.Outsiders, std.sys.Clock.Test } {
+        for id in ["seat 1", "seat 2"] {
+            orders.create(id)?
+            orders.send(id, .Pay { ask: machine.Id.new("ask 1")? })?
+        }
+        let told: Vec<str> = []
+        for _ in 0..2 {
+            orders.tick() { id, _job, _key => told.push(id.clone()); if id == "seat 1" { .Came { e: .Refused } } else { .Done } }?
+            std.sys.Clock.TestControl.advance(std.time.seconds(60))
+        }
+        assert told == ["seat 1", "seat 2"]
+    }
+}
+
 test "a hold runs out by itself" {
     let orders = machine.check<Order, Event, Job, Law>()
     provide { machine.InMemory, machine.Outsiders, std.sys.Clock.Test } {
@@ -71,7 +113,7 @@ test "one that cannot be opened stops nothing else, and is told" {
     let orders = machine.check<Order, Event, Job, Law>()
     provide { machine.InMemory, machine.Outsiders, std.sys.Clock.Test } {
         // Sold, and never paid.
-        machine.Rows.save("orders", "bad", .None, r#"{"seat":{"_tag":"Sold"},"charge":{"_tag":"Unasked"}}"#, .Some(0), [r#"{"_tag":"Ask","ask":"x"}"#])?
+        machine.Rows.save("orders", "bad", .None, r#"{"seat":{"_tag":"Sold"},"charge":{"_tag":"Unasked"}}"#, .Some(0), [r#"{"_tag":"Ask","ask":"x"}"#], .None)?
         orders.create("seat 1")?
         orders.send("seat 1", .Hold)?
         orders.send("seat 1", .Pay { ask: machine.Id.new("ask 1")? })?

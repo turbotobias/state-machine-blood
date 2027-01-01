@@ -12,7 +12,7 @@ fn World.read(w: World, table: str, id: str) -> Option<Row> {
     for r in w.rows { if r.table == table && r.id == id { return .Some(Row { revision: r.revision, text: r.text.clone() }) } }
     .None
 }
-fn World.save(mut w: World, table: str, id: str, was: Option<i64>, text: str, due: Option<i64>, jobs: Vec<str>) -> bool {
+fn World.save(mut w: World, table: str, id: str, was: Option<i64>, text: str, due: Option<i64>, jobs: Vec<str>, did: Option<i64>) -> bool {
     let there = w.read(table, id)
     match (there, was) {
         (.None, .None) => w.rows.push(Kept { table: table.clone(), id: id.clone(), revision: 0, text: text.clone(), due }),
@@ -25,6 +25,7 @@ fn World.save(mut w: World, table: str, id: str, was: Option<i64>, text: str, du
         w.next += 1
         w.jobs.push(Job { table: table.clone(), n: w.next, id: id.clone(), job: job.clone(), at: 0 })
     }
+    if did is .Some(n) { w.done(table, n) }
     true
 }
 fn World.late(w: World, table: str, now: i64) -> Vec<str> {
@@ -35,7 +36,7 @@ fn World.late(w: World, table: str, now: i64) -> Vec<str> {
 fn World.take(mut w: World, table: str, now: i64, again: i64) -> Option<Owed> {
     let due = [(j.at, j.n) for j in w.jobs if j.table == table && j.at <= now]
     due.sort()
-    for j in mut w.jobs { if due.len() > 0 && j.n == due[0].1 { j.at = again; return .Some(Owed { n: j.n, id: j.id.clone(), job: j.job.clone() }) } }
+    for j in mut w.jobs { if due.len() > 0 && j.n == due[0].1 { j.at = again; return .Some(Owed { n: j.n, key: "${table} ${j.n}", id: j.id.clone(), job: j.job.clone() }) } }
     .None
 }
 fn World.done(mut w: World, table: str, n: i64) { w.jobs.retain { j => j.table != table || j.n != n } }
@@ -43,7 +44,7 @@ fn World.done(mut w: World, table: str, n: i64) { w.jobs.retain { j => j.table !
 pub layer InMemory: Rows {
     let world: std.sync.Shared<std.sync.Mutex<World>> = std.sync.Shared.new_mutex<World>(World { rows: [], jobs: [], next: 0 })
     fn read(table: str, id: str) -> Option<Row> { world.with_mutex { w => w.read(table, id) } }
-    fn save(table: str, id: str, was: Option<i64>, text: str, due: Option<i64>, jobs: Vec<str>) -> bool { world.with_mutex { w => w.save(table, id, was, text, due, jobs) } }
+    fn save(table: str, id: str, was: Option<i64>, text: str, due: Option<i64>, jobs: Vec<str>, did: Option<i64>) -> bool { world.with_mutex { w => w.save(table, id, was, text, due, jobs, did) } }
     fn late(table: str, now: i64) -> Vec<str> { world.with_mutex { w => w.late(table, now) } }
     fn take(table: str, now: i64, again: i64) -> Option<Owed> { world.with_mutex { w => w.take(table, now, again) } }
     fn done(table: str, n: i64) { world.with_mutex { w => w.done(table, n) } }

@@ -2,7 +2,7 @@
 namespace machine.sql
 
 @derive(sql.Row) priv struct Read { revision: i64, row: str }
-@derive(sql.Row) priv struct Take { n: i64, id: str, job: str }
+@derive(sql.Row) priv struct Take { n: i64, key: str, id: str, job: str }
 /// A name in a statement: letters, digits and `_`, or the statement is not sent. All else in one is a value.
 priv fn rows(name: str) -> sql.Query { sql.ident("${name}_rows") }
 priv fn jobs_of(name: str) -> sql.Query { sql.ident("${name}_jobs") }
@@ -15,15 +15,15 @@ pub layer Tables(names: Vec<str>): machine.Rows needs { sql.Db } fails { sql.Err
         let found = try { sql"select revision, row from ${rows(name)} where id = $id".query_opt<Read>()? } catch { why => fail down(name, why) }
         match found { .Some(r) => .Some(machine.Row { revision: r.revision, text: r.row.clone() }), .None => .None }
     }
-    fn save(name: str, id: str, was: Option<i64>, text: str, due: Option<i64>, jobs: Vec<str>) -> bool fails { machine.Down } {
-        try { write(name, id, was, text, due, jobs)? } catch { why => fail down(name, why) }
+    fn save(name: str, id: str, was: Option<i64>, text: str, due: Option<i64>, jobs: Vec<str>, did: Option<i64>) -> bool fails { machine.Down } {
+        try { write(name, id, was, text, due, jobs, did)? } catch { why => fail down(name, why) }
     }
     fn late(name: str, now: i64) -> Vec<str> fails { machine.Down } {
         try { sql.column<str>(sql"select id from ${rows(name)} where due <= $now order by due, id")? } catch { why => fail down(name, why) }
     }
     fn take(name: str, now: i64, again: i64) -> Option<machine.Owed> fails { machine.Down } {
-        let one = try { sql"update ${jobs_of(name)} set at = $again where n = (select n from ${jobs_of(name)} where at <= $now order by at, n limit 1) returning n, id, job".returning_opt<Take>()? } catch { why => fail down(name, why) }
-        match one { .Some(j) => .Some(machine.Owed { n: j.n, id: j.id.clone(), job: j.job.clone() }), .None => .None }
+        let one = try { sql"update ${jobs_of(name)} set at = $again where n = (select n from ${jobs_of(name)} where at <= $now order by at, n limit 1) returning n, key, id, job".returning_opt<Take>()? } catch { why => fail down(name, why) }
+        match one { .Some(j) => .Some(machine.Owed { n: j.n, key: j.key.clone(), id: j.id.clone(), job: j.job.clone() }), .None => .None }
     }
     fn done(name: str, n: i64) fails { machine.Down } {
         let _ = try { sql"delete from ${jobs_of(name)} where n = $n".exec()? } catch { why => fail down(name, why) }
@@ -36,13 +36,13 @@ priv fn make(names: Vec<str>) needs { sql.Db } fails { sql.Error } {
     for name in names {
         sql"create table if not exists ${rows(name)} (id text primary key not null, revision integer not null, row text not null, due integer)".exec()?
         sql"create index if not exists ${sql.ident("${name}_rows_due")} on ${rows(name)} (due) where due is not null".exec()?
-        sql"create table if not exists ${jobs_of(name)} (n integer primary key autoincrement, id text not null, job text not null, at integer not null default 0)".exec()?
+        sql"create table if not exists ${jobs_of(name)} (n integer primary key autoincrement, key text not null default (lower(hex(randomblob(16)))), id text not null, job text not null, at integer not null default 0)".exec()?
         sql"create index if not exists ${sql.ident("${name}_jobs_at")} on ${jobs_of(name)} (at, n)".exec()?
     }
 }
 
-/// The row and its jobs, or neither.
-priv fn write(name: str, id: str, was: Option<i64>, text: str, due: Option<i64>, jobs: Vec<str>) -> bool needs { sql.Db } fails { sql.Error } {
+/// The row, its jobs, and that the one this is the answer of is done: all of it, or nothing.
+priv fn write(name: str, id: str, was: Option<i64>, text: str, due: Option<i64>, jobs: Vec<str>, did: Option<i64>) -> bool needs { sql.Db } fails { sql.Error } {
     // On the disk before it answers. Each time: a connection that broke is replaced by one that does not wait for that.
     sql.exec_script("pragma synchronous = full; pragma fullfsync = on")?
     sql.tx_write() { tx =>
@@ -51,6 +51,7 @@ priv fn write(name: str, id: str, was: Option<i64>, text: str, due: Option<i64>,
             .Some(revision) => sql"update ${rows(name)} set revision = revision + 1, row = $text, due = $due where id = $id and revision = $revision",
         })? == 1
         if saved { for job in jobs { tx.exec(sql"insert into ${jobs_of(name)} (id, job) values ($id, $job)")? } }
+        if saved && did is .Some(n) { tx.exec(sql"delete from ${jobs_of(name)} where n = $n")? }
         saved
     }?
 }
